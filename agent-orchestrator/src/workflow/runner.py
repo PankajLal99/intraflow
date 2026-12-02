@@ -303,10 +303,23 @@ async def _run_agent_node(
             shop_ctx = ("\nShop Profile:\n" + "\n".join(shop_bits)) if shop_bits else ""
             prompt_msg = message
             if api_data is not None:
+                if isinstance(api_data, dict) and isinstance(api_data.get("result"), list):
+                    compact_items = [
+                        {
+                            k: it.get(k)
+                            for k in ("id", "name", "sku", "category_name", "brand_name", "stock_quantity", "available_quantity", "selling_price")
+                            if it.get(k) is not None
+                        }
+                        for it in api_data["result"][:30]
+                        if isinstance(it, dict)
+                    ]
+                    api_payload_str = json.dumps(compact_items, ensure_ascii=False)
+                else:
+                    api_payload_str = str(api_data)[:6000]
                 prompt_msg = (
                     f"Agent role: {agent_type}{shop_ctx}\n"
                     f"Customer question: {message}\n"
-                    f"Live API/MCP data: {str(api_data)[:1500]}\n"
+                    f"Live API/MCP data ({len(api_data.get('result', [])) if isinstance(api_data, dict) else 1} items): {api_payload_str}\n"
                     "Keep the reply crisp (1-2 short sentences max). Use only the live API/MCP data. "
                     "Do NOT say 'call or WhatsApp' or mention any phone number unless the customer explicitly asked for shop address or contact."
                 )
@@ -718,7 +731,7 @@ async def run_workflow_async(
                         "sku": it.get("sku"),
                         "source": it.get("source") or "catalog",
                     }
-                    for it in last_api_data["result"][:5]
+                    for it in last_api_data["result"][:25]
                     if it.get("id") or it.get("catalog_product_id")
                 ]
                 last_query = message.strip()
@@ -754,7 +767,7 @@ async def run_workflow_async(
                             "sku": it.get("sku"),
                             "source": it.get("source") or "catalog",
                         }
-                        for it in filtered[:5]
+                        for it in filtered[:25]
                         if it.get("id") or it.get("catalog_product_id")
                     ]
             if not next_node or next_node.get("type") not in {"agent", "message"}:
@@ -770,9 +783,11 @@ async def run_workflow_async(
                 step["thought"] = f"Prepared master WhatsApp alert for {master}."
                 kind = "notify_master"
             elif act_name == "cart_add":
-                qty_m = re.search(r"\b(\d{1,3})\b", message or "")
-                qty = int(qty_m.group(1)) if qty_m else 1
+                qty_m = re.search(r"\b(\d{1,3})\s*(?:pcs?|pieces?|qty|units?|nos?|x)\b|^\s*(\d{1,3})\s*$", message or "", flags=re.I)
+                qty = int(qty_m.group(1) or qty_m.group(2)) if qty_m else 1
                 chosen = None
+                q_clean = re.sub(r"\b(\d{1,3})\s*(?:pcs?|pieces?|qty|units?|nos?|x)\b", "", message or "", flags=re.I)
+                q_clean = re.sub(r"\b(add\s+to\s+cart|add\s+another\s+item|add\s+more\s+items|add\s+item|to\s+cart|add)\b", "", q_clean, flags=re.I).strip()
                 if isinstance(last_api_data, dict) and isinstance(last_api_data.get("result"), list) and last_api_data["result"]:
                     it = last_api_data["result"][0]
                     chosen = {
@@ -781,14 +796,25 @@ async def run_workflow_async(
                         "sku": it.get("sku") or "",
                         "source": it.get("source") or "catalog",
                     }
-                elif last_products and message.strip().lower() in {"add to cart", "add item", "add", "add another item", "add more items"}:
+                elif last_products and not q_clean:
                     chosen = dict(last_products[0])
-                elif message.strip().lower() not in {"add to cart", "add item", "add", "add another item", "add more items"}:
+                elif last_products and q_clean:
+                    q_toks = set(re.findall(r"[a-z0-9]+", q_clean.lower()))
+                    scored = []
+                    for lp in last_products:
+                        lp_toks = set(re.findall(r"[a-z0-9]+", str(lp.get("name") or "").lower()))
+                        hits = len(q_toks & lp_toks)
+                        if hits > 0:
+                            scored.append((hits, lp))
+                    scored.sort(key=lambda x: x[0], reverse=True)
+                    if scored and scored[0][0] >= max(1, len(q_toks) // 2):
+                        chosen = dict(scored[0][1])
+                if chosen is None and q_clean:
                     mcp_cfg = dict((business or {}).get("client_mcp") or {})
                     mcp_url = str(mcp_cfg.get("url") or "").strip()
                     secret = str(mcp_cfg.get("secret") or "").strip()
-                    q_clean = re.sub(r"\b(\d{1,3})\s*(pcs?|pieces?|qty|units?|nos?)?\b", "", message, flags=re.I).strip() or message.strip()
-                    if mcp_url and secret and len(q_clean) >= 2:
+                    search_q = f"{last_query} {q_clean}".strip() if (last_query and not re.search(r"\d", q_clean)) else q_clean
+                    if mcp_url and secret and len(search_q) >= 2:
                         try:
                             from src.services.client_mcp_service import ClientMCPClient, mint_client_mcp_jwt
                             jwt_tok = mint_client_mcp_jwt(
@@ -803,7 +829,7 @@ async def run_workflow_async(
                                 store_id=mcp_cfg.get("store_id"),
                                 permissions=list(mcp_cfg.get("default_permissions") or ["products"]),
                             )
-                            res_data = await ClientMCPClient(mcp_url, jwt_tok).call_tool("search_products", {"search": q_clean[:120]})
+                            res_data = await ClientMCPClient(mcp_url, jwt_tok).call_tool("search_products", {"search": search_q[:120]})
                             if isinstance(res_data, dict) and isinstance(res_data.get("result"), list) and res_data["result"]:
                                 it = res_data["result"][0]
                                 chosen = {
