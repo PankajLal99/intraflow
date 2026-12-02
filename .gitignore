@@ -78,3 +78,6 @@ build/
 # Uploaded WhatsApp files
 agent-orchestrator/data/
 agent-orchestrator/htmlcov/
+
+# Production runbook (explicitly tracked)
+!prod-readme.md
