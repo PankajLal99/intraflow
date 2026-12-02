@@ -17,6 +17,19 @@ os.environ.update({
 })
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _ensure_test_schema():
+    """Ensure the test database schema is initialized/migrated before tests run."""
+    import asyncio
+    from src.database.connection import init_db
+
+    try:
+        asyncio.run(init_db())
+    except Exception:
+        # Unit tests that mock the DB can still run if Postgres isn't reachable
+        pass
+
+
 @pytest.fixture
 def sample_message_data():
     """Sample WhatsApp message data"""
@@ -57,6 +70,7 @@ def sample_user_data():
     return {
         "tenant_name": "Test Company",
         "email": "test@example.com",
+        "plan": "starter",
         "password": "SecurePassword123!",
         "full_name": "Test User"
     }

@@ -140,14 +140,14 @@ async def test_workflow_service():
 @pytest.mark.asyncio  
 async def test_agent_orchestrator():
     """Test agent orchestration and intent classification"""
+    from langchain_core.runnables import RunnableLambda
+    from langchain_core.messages import AIMessage
     from src.agents.orchestrator import AgentOrchestrator
     
-    with patch('src.agents.orchestrator.ChatOpenAI') as mock_llm:
-        # Mock intent classification
-        mock_response = Mock()
-        mock_response.content = '{"intent": "product_search", "confidence": 0.9, "agent_type": "product_search"}'
-        mock_llm.return_value.ainvoke = AsyncMock(return_value=mock_response)
-        
+    fake_llm = RunnableLambda(
+        lambda _: AIMessage(content='{"intent": "product_search", "confidence": 0.9, "agent_type": "product_search"}')
+    )
+    with patch('src.agents.orchestrator.ChatOpenAI', return_value=fake_llm):
         orchestrator = AgentOrchestrator()
         
         result = await orchestrator.classify_intent("I want to buy shoes")

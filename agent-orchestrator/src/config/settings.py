@@ -31,20 +31,31 @@ class Settings(BaseSettings):
     JWT_SECRET: str = os.getenv("JWT_SECRET", secrets.token_urlsafe(32))
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRATION_HOURS: int = 24
+    PLATFORM_ADMIN_EMAIL: str = os.getenv("PLATFORM_ADMIN_EMAIL", "")
+    PLATFORM_ADMIN_PASSWORD: str = os.getenv("PLATFORM_ADMIN_PASSWORD", "")
     
     # OpenWA Configuration
     OPENWA_API_URL: str = os.getenv("OPENWA_API_URL", "http://openwa:2785/api")
     OPENWA_API_KEY: str = os.getenv("OPENWA_API_KEY", "")
+
+    # Meta WhatsApp Cloud API Configuration
+    META_WHATSAPP_TOKEN: str = os.getenv("META_WHATSAPP_TOKEN", "")
+    META_WHATSAPP_PHONE_NUMBER_ID: str = os.getenv("META_WHATSAPP_PHONE_NUMBER_ID", "")
+    META_WABA_ID: str = os.getenv("META_WABA_ID", "")
+    META_WHATSAPP_VERIFY_TOKEN: str = os.getenv("META_WHATSAPP_VERIFY_TOKEN", "intraflow-meta-verify")
+    META_WHATSAPP_API_VERSION: str = os.getenv("META_WHATSAPP_API_VERSION", "v21.0")
     
     # LLM Configuration
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
+    OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
+    OPENROUTER_BASE_URL: str = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
     ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
     GOOGLE_API_KEY: str = os.getenv("GOOGLE_API_KEY", "")
     
     LLM_PROVIDER: Literal["openai", "anthropic", "google", "ollama"] = os.getenv(
         "LLM_PROVIDER", "openai"
     )
-    LLM_MODEL: str = os.getenv("LLM_MODEL", "gpt-4o-mini")
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "openai/gpt-6-luna-20260922")
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.7"))
     MAX_TOKENS: int = int(os.getenv("MAX_TOKENS", "500"))
     

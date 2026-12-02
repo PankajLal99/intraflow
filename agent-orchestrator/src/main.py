@@ -15,7 +15,16 @@ import uvicorn
 from src.config.settings import settings
 from src.api import routes
 from src.api import auth_routes
+from src.api import analytics_routes
+from src.api import settings_routes
+from src.api import team_routes
+from src.api import conversation_routes
+from src.api import use_case_routes
+from src.api import agent_routes
+from src.api import platform_routes
 from src.api import workflow_routes
+from src.api import whatsapp_routes
+from src.api import api_registry_routes
 from src.webhooks import webhook_router
 from src.database import init_db, close_db
 from src.services.queue_service import start_worker, close_redis
@@ -38,6 +47,8 @@ async def lifespan(app: FastAPI):
     
     await init_db()
     logger.info("Database initialized")
+    from src.auth.bootstrap import ensure_platform_admin
+    await ensure_platform_admin()
     
     worker_task = asyncio.create_task(start_worker())
     logger.info("Message queue worker started")
@@ -88,6 +99,15 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(webhook_router)
 app.include_router(auth_routes.router, prefix="/api/v1")
 app.include_router(workflow_routes.router, prefix="/api/v1")
+app.include_router(use_case_routes.router, prefix="/api/v1")
+app.include_router(conversation_routes.router, prefix="/api/v1")
+app.include_router(analytics_routes.router, prefix="/api/v1")
+app.include_router(team_routes.router, prefix="/api/v1")
+app.include_router(settings_routes.router, prefix="/api/v1")
+app.include_router(agent_routes.router, prefix="/api/v1")
+app.include_router(platform_routes.router, prefix="/api/v1")
+app.include_router(whatsapp_routes.router, prefix="/api/v1")
+app.include_router(api_registry_routes.router, prefix="/api/v1")
 app.include_router(routes.router)
 
 metrics_app = make_asgi_app()

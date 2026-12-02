@@ -67,3 +67,14 @@ htmlcov/
 *.egg-info/
 dist/
 build/
+.next/
+*.tsbuildinfo
+
+# Agent / IDE local state
+.antigravity/
+.gemini/
+.cursor/
+
+# Uploaded WhatsApp files
+agent-orchestrator/data/
+agent-orchestrator/htmlcov/

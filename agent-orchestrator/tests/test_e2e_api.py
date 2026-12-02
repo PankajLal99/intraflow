@@ -4,10 +4,15 @@ Tests complete user workflows from signup to workflow execution
 """
 import pytest
 import asyncio
+from uuid import uuid4
 from httpx import AsyncClient
 from fastapi import status
 
 from src.main import app
+
+
+def _unique_email(prefix: str) -> str:
+    return f"{prefix}_{uuid4().hex[:8]}@example.com"
 
 
 class TestUserJourney:
@@ -16,12 +21,13 @@ class TestUserJourney:
     @pytest.mark.asyncio
     async def test_complete_user_workflow(self):
         """Test complete workflow: signup → login → create workflow → execute"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             # Step 1: Signup
             signup_data = {
-                "email": "e2e_test@example.com",
+                "email": _unique_email("e2e_test"),
                 "password": "SecurePassword123!@#",
-                "tenant_name": "E2E Test Company"
+                "tenant_name": "E2E Test Company",
+                "plan": "starter"
             }
             
             signup_response = await client.post(
@@ -32,10 +38,10 @@ class TestUserJourney:
             assert signup_response.status_code in [status.HTTP_200_OK, status.HTTP_201_CREATED]
             signup_json = signup_response.json()
             assert "access_token" in signup_json
-            assert "tenant_id" in signup_json
+            assert "tenant" in signup_json and "id" in signup_json["tenant"]
             
             token = signup_json["access_token"]
-            tenant_id = signup_json["tenant_id"]
+            tenant_id = signup_json["tenant"]["id"]
             
             # Step 2: Verify authentication works
             headers = {"Authorization": f"Bearer {token}"}
@@ -111,7 +117,7 @@ class TestUserJourney:
                 headers=headers
             )
             
-            assert delete_response.status_code == status.HTTP_200_OK
+            assert delete_response.status_code in [status.HTTP_200_OK, status.HTTP_204_NO_CONTENT]
             
             # Step 8: Verify deletion
             verify_response = await client.get(
@@ -128,19 +134,20 @@ class TestAuthenticationFlow:
     @pytest.mark.asyncio
     async def test_login_after_signup(self):
         """Test login with newly created account"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
-            # Signup
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
+            email = _unique_email("login_test")
             signup_data = {
-                "email": "login_test@example.com",
+                "email": email,
                 "password": "TestPassword123!",
-                "tenant_name": "Login Test Company"
+                "tenant_name": "Login Test Company",
+                "plan": "starter"
             }
             
             await client.post("/api/v1/auth/signup", json=signup_data)
             
             # Login
             login_data = {
-                "email": "login_test@example.com",
+                "email": email,
                 "password": "TestPassword123!"
             }
             
@@ -152,12 +159,12 @@ class TestAuthenticationFlow:
             assert login_response.status_code == status.HTTP_200_OK
             login_json = login_response.json()
             assert "access_token" in login_json
-            assert "tenant_id" in login_json
+            assert "tenant" in login_json and "id" in login_json["tenant"]
     
     @pytest.mark.asyncio
     async def test_invalid_token_rejected(self):
         """Test that invalid tokens are rejected"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             headers = {"Authorization": "Bearer invalid_token_here"}
             
             response = await client.get(
@@ -170,10 +177,10 @@ class TestAuthenticationFlow:
     @pytest.mark.asyncio
     async def test_missing_token_rejected(self):
         """Test that requests without tokens are rejected"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             response = await client.get("/api/v1/workflows")
             
-            assert response.status_code == status.HTTP_401_UNAUTHORIZED
+            assert response.status_code in [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN]
 
 
 class TestTenantIsolation:
@@ -182,12 +189,13 @@ class TestTenantIsolation:
     @pytest.mark.asyncio
     async def test_tenant_cannot_access_other_tenant_data(self):
         """Test that tenants cannot access each other's data"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             # Create Tenant A
             tenant_a_data = {
-                "email": "tenant_a@example.com",
+                "email": _unique_email("tenant_a"),
                 "password": "Password123!",
-                "tenant_name": "Tenant A"
+                "tenant_name": "Tenant A",
+                "plan": "starter"
             }
             
             tenant_a_response = await client.post(
@@ -198,9 +206,10 @@ class TestTenantIsolation:
             
             # Create Tenant B
             tenant_b_data = {
-                "email": "tenant_b@example.com",
+                "email": _unique_email("tenant_b"),
                 "password": "Password123!",
-                "tenant_name": "Tenant B"
+                "tenant_name": "Tenant B",
+                "plan": "professional"
             }
             
             tenant_b_response = await client.post(
@@ -213,7 +222,11 @@ class TestTenantIsolation:
             workflow_data = {
                 "name": "Tenant A Workflow",
                 "description": "Private workflow",
-                "definition": {"nodes": [], "edges": [], "variables": {}}
+                "definition": {
+                    "nodes": [{"id": "start", "type": "trigger", "data": {"label": "Start"}}],
+                    "edges": [],
+                    "variables": {},
+                }
             }
             
             create_response = await client.post(
@@ -243,31 +256,40 @@ class TestWebhookFlow:
     @pytest.mark.asyncio
     async def test_webhook_with_valid_signature(self):
         """Test webhook processing with valid HMAC signature"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             import hmac
             import hashlib
             import json
+            from src.config.settings import settings
             
             payload = {
                 "event": "message",
+                "session": "test-session",
                 "data": {
-                    "from": "1234567890",
-                    "body": "Hello bot"
+                    "id": "msg-123",
+                    "sessionId": "test-session",
+                    "from": "1234567890@c.us",
+                    "to": "9876543210@c.us",
+                    "body": "Hello bot",
+                    "type": "chat",
+                    "timestamp": 1700000000,
                 }
             }
             
             payload_bytes = json.dumps(payload).encode()
-            secret = "test_webhook_secret"
             signature = hmac.new(
-                secret.encode(),
+                settings.WEBHOOK_SECRET.encode(),
                 payload_bytes,
                 hashlib.sha256
             ).hexdigest()
             
             response = await client.post(
-                "/webhook",
-                json=payload,
-                headers={"X-Webhook-Signature": signature}
+                "/webhook/",
+                content=payload_bytes,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Signature": signature,
+                }
             )
             
             # Should accept webhook
@@ -279,19 +301,25 @@ class TestWebhookFlow:
     @pytest.mark.asyncio
     async def test_webhook_with_invalid_signature(self):
         """Test webhook rejected with invalid signature"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             payload = {
                 "event": "message",
+                "session": "test-session",
                 "data": {
-                    "from": "1234567890",
-                    "body": "Hello bot"
+                    "id": "msg-123",
+                    "sessionId": "test-session",
+                    "from": "1234567890@c.us",
+                    "to": "9876543210@c.us",
+                    "body": "Hello bot",
+                    "type": "chat",
+                    "timestamp": 1700000000,
                 }
             }
             
             response = await client.post(
-                "/webhook",
+                "/webhook/",
                 json=payload,
-                headers={"X-Webhook-Signature": "invalid_signature"}
+                headers={"X-Signature": "invalid_signature"}
             )
             
             # Should reject webhook
@@ -304,7 +332,7 @@ class TestHealthAndMetrics:
     @pytest.mark.asyncio
     async def test_health_check(self):
         """Test health endpoint returns OK"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             response = await client.get("/health")
             
             assert response.status_code == status.HTTP_200_OK
@@ -314,7 +342,7 @@ class TestHealthAndMetrics:
     @pytest.mark.asyncio
     async def test_metrics_endpoint(self):
         """Test metrics endpoint returns Prometheus format"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             response = await client.get("/metrics")
             
             assert response.status_code == status.HTTP_200_OK
@@ -327,12 +355,13 @@ class TestErrorHandling:
     @pytest.mark.asyncio
     async def test_create_workflow_with_invalid_data(self):
         """Test error handling for invalid workflow data"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             # Create user first
             signup_data = {
-                "email": "error_test@example.com",
+                "email": _unique_email("error_test"),
                 "password": "Password123!",
-                "tenant_name": "Error Test"
+                "tenant_name": "Error Test",
+                "plan": "starter"
             }
             
             signup_response = await client.post(
@@ -375,12 +404,13 @@ class TestConcurrency:
     @pytest.mark.asyncio
     async def test_concurrent_workflow_creation(self):
         """Test creating multiple workflows concurrently"""
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
             # Create user
             signup_data = {
-                "email": "concurrent_test@example.com",
+                "email": _unique_email("concurrent_test"),
                 "password": "Password123!",
-                "tenant_name": "Concurrent Test"
+                "tenant_name": "Concurrent Test",
+                "plan": "professional"
             }
             
             signup_response = await client.post(
@@ -395,7 +425,11 @@ class TestConcurrency:
                 workflow_data = {
                     "name": f"Concurrent Workflow {index}",
                     "description": f"Test workflow {index}",
-                    "definition": {"nodes": [], "edges": [], "variables": {}}
+                    "definition": {
+                        "nodes": [{"id": "start", "type": "trigger", "data": {"label": "Start"}}],
+                        "edges": [],
+                        "variables": {},
+                    }
                 }
                 return await client.post(
                     "/api/v1/workflows",

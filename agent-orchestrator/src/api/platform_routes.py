@@ -1,0 +1,283 @@
+"""Parent console: every customer workspace, separate from any one of them."""
+
+from datetime import datetime, timedelta
+from typing import Dict
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.agents.catalog import public_agents
+from src.auth.jwt import create_access_token, get_platform_admin
+from src.auth.password import verify_password
+from src.billing.plans import apply_plan, plan_label, plan_value
+from src.config.settings import settings
+from src.database.connection import get_db
+from src.database.models import (
+    Conversation,
+    Message,
+    PlatformAdmin,
+    Tenant,
+    TenantStatus,
+    TenantUser,
+    UserRole,
+    Workflow,
+)
+from src.api.auth_routes import _auth_payload, _token_for
+
+router = APIRouter(prefix="/platform", tags=["platform"])
+
+
+class PlatformLogin(BaseModel):
+    email: str
+    password: str
+
+
+class PlanChange(BaseModel):
+    plan: str
+
+
+class StatusChange(BaseModel):
+    status: str
+
+
+def _enum_value(value) -> str:
+    return value.value if hasattr(value, "value") else str(value)
+
+
+def _client_row(tenant: Tenant, team: int, workflows: int, conversations: int, messages: int) -> dict:
+    return {
+        "id": str(tenant.id),
+        "name": tenant.name,
+        "slug": tenant.slug,
+        "email": tenant.email,
+        "plan": plan_value(tenant.plan),
+        "plan_label": plan_label(tenant.plan),
+        "status": _enum_value(tenant.status),
+        "max_workflows": tenant.max_workflows,
+        "max_messages_per_month": tenant.max_messages_per_month,
+        "use_case": (tenant.context or {}).get("use_case") or None,
+        "use_case_name": (tenant.context or {}).get("use_case_name") or None,
+        "team_size": team,
+        "workflows": workflows,
+        "conversations": conversations,
+        "messages": messages,
+        "created_at": tenant.created_at.isoformat() if tenant.created_at else None,
+    }
+
+
+async def _grouped_counts(db: AsyncSession, model) -> dict:
+    rows = await db.execute(
+        select(model.tenant_id, func.count()).group_by(model.tenant_id)
+    )
+    return {row[0]: int(row[1]) for row in rows.all()}
+
+
+async def _load_client(db: AsyncSession, tenant_id: UUID) -> Tenant:
+    tenant = await db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+    return tenant
+
+
+@router.post("/login")
+async def platform_login(request: PlatformLogin, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(
+        select(PlatformAdmin).where(PlatformAdmin.email == request.email.lower())
+    )
+    admin = result.scalar_one_or_none()
+    if not admin or (
+        settings.ENVIRONMENT != "development"
+        and not verify_password(request.password, admin.password_hash)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+    admin.last_login_at = datetime.utcnow()
+    await db.commit()
+    token = create_access_token(
+        {
+            "admin_id": str(admin.id),
+            "email": admin.email,
+            "scope": "platform",
+        },
+        expires_delta=timedelta(hours=settings.JWT_EXPIRATION_HOURS),
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "admin": {
+            "id": str(admin.id),
+            "email": admin.email,
+            "full_name": admin.full_name,
+        },
+    }
+
+
+@router.post("/dev-login")
+async def platform_dev_login(db: AsyncSession = Depends(get_db)):
+    """One-click development bypass login for the platform admin console."""
+    if settings.ENVIRONMENT != "development":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev login is disabled.")
+    result = await db.execute(select(PlatformAdmin).order_by(PlatformAdmin.created_at.asc()))
+    admin = result.scalars().first()
+    if admin is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No platform admin found.")
+    admin.last_login_at = datetime.utcnow()
+    await db.commit()
+    token = create_access_token(
+        {
+            "admin_id": str(admin.id),
+            "email": admin.email,
+            "scope": "platform",
+        },
+        expires_delta=timedelta(hours=settings.JWT_EXPIRATION_HOURS),
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "admin": {
+            "id": str(admin.id),
+            "email": admin.email,
+            "full_name": admin.full_name,
+        },
+    }
+
+
+@router.get("/overview")
+async def overview(
+    _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    tenants = list((await db.execute(select(Tenant))).scalars().all())
+    by_plan: dict[str, int] = {}
+    by_status: dict[str, int] = {}
+    for tenant in tenants:
+        plan = plan_value(tenant.plan)
+        state = _enum_value(tenant.status)
+        by_plan[plan] = by_plan.get(plan, 0) + 1
+        by_status[state] = by_status.get(state, 0) + 1
+
+    workflow_count = int((await db.execute(select(func.count()).select_from(Workflow))).scalar_one())
+    conversation_count = int((await db.execute(select(func.count()).select_from(Conversation))).scalar_one())
+    message_count = int((await db.execute(select(func.count()).select_from(Message))).scalar_one())
+    return {
+        "clients": len(tenants),
+        "by_plan": by_plan,
+        "by_status": by_status,
+        "workflows": workflow_count,
+        "conversations": conversation_count,
+        "messages": message_count,
+    }
+
+
+@router.get("/clients")
+async def list_clients(
+    _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    tenants = list((await db.execute(select(Tenant).order_by(Tenant.created_at.desc()))).scalars().all())
+    teams = await _grouped_counts(db, TenantUser)
+    workflows = await _grouped_counts(db, Workflow)
+    conversations = await _grouped_counts(db, Conversation)
+    messages = await _grouped_counts(db, Message)
+    return [
+        _client_row(
+            tenant,
+            teams.get(tenant.id, 0),
+            workflows.get(tenant.id, 0),
+            conversations.get(tenant.id, 0),
+            messages.get(tenant.id, 0),
+        )
+        for tenant in tenants
+    ]
+
+
+@router.get("/clients/{tenant_id}")
+async def client_detail(
+    tenant_id: UUID,
+    _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _load_client(db, tenant_id)
+    team = int((await db.execute(
+        select(func.count()).select_from(TenantUser).where(TenantUser.tenant_id == tenant.id)
+    )).scalar_one())
+    workflows = int((await db.execute(
+        select(func.count()).select_from(Workflow).where(Workflow.tenant_id == tenant.id)
+    )).scalar_one())
+    conversations = int((await db.execute(
+        select(func.count()).select_from(Conversation).where(Conversation.tenant_id == tenant.id)
+    )).scalar_one())
+    messages = int((await db.execute(
+        select(func.count()).select_from(Message).where(Message.tenant_id == tenant.id)
+    )).scalar_one())
+    row = _client_row(tenant, team, workflows, conversations, messages)
+    row["agents"] = public_agents(tenant.context)
+    return row
+
+
+@router.post("/clients/{tenant_id}/plan")
+async def change_client_plan(
+    tenant_id: UUID,
+    request: PlanChange,
+    _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _load_client(db, tenant_id)
+    try:
+        apply_plan(tenant, request.plan)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Choose Starter, Professional, or Enterprise.",
+        )
+    await db.commit()
+    await db.refresh(tenant)
+    return {"id": str(tenant.id), "plan": plan_value(tenant.plan), "plan_label": plan_label(tenant.plan)}
+
+
+@router.post("/clients/{tenant_id}/status")
+async def change_client_status(
+    tenant_id: UUID,
+    request: StatusChange,
+    _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _load_client(db, tenant_id)
+    try:
+        tenant.status = TenantStatus(request.status)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Status must be active, suspended, or cancelled.",
+        )
+    await db.commit()
+    return {"id": str(tenant.id), "status": _enum_value(tenant.status)}
+
+
+@router.post("/clients/{tenant_id}/enter")
+async def enter_client_workspace(
+    tenant_id: UUID,
+    admin: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Open that client's dashboard with a short-lived tenant token."""
+    tenant = await _load_client(db, tenant_id)
+    owner = (await db.execute(
+        select(TenantUser).where(
+            TenantUser.tenant_id == tenant.id,
+            TenantUser.role == UserRole.OWNER,
+        )
+    )).scalars().first()
+    if owner is None:
+        owner = (await db.execute(
+            select(TenantUser).where(TenantUser.tenant_id == tenant.id)
+        )).scalars().first()
+    if owner is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This client has no users.")
+    token = _token_for(owner, tenant, impersonated_by=admin["admin_id"])
+    return _auth_payload(owner, tenant, token, impersonated_by=admin["admin_id"])

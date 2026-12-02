@@ -10,7 +10,7 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=2785
-      - DATABASE_TYPE=postgresql
+      - DATABASE_TYPE=postgres
       - DATABASE_URL=postgresql://whatsapp:whatsapp123@postgres:5432/openwa
       - STORAGE_TYPE=local
       - STORAGE_LOCAL_PATH=/app/media

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { MessageCircle } from 'lucide-react'
 import axios from 'axios'
+import { API, nextWorkspacePath, storeCustomerSession } from '@/lib/workspace'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -22,19 +23,33 @@ export default function LoginPage() {
 
     try {
       const response = await axios.post(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/v1/auth/login`,
+        `${API}/api/v1/auth/login`,
         formData
       )
 
-      // Store token and user data
-      localStorage.setItem('token', response.data.access_token)
-      localStorage.setItem('user', JSON.stringify(response.data.user))
-      localStorage.setItem('tenant', JSON.stringify(response.data.tenant))
-
-      // Redirect to dashboard
-      router.push('/dashboard')
+      storeCustomerSession(response.data)
+      router.push(nextWorkspacePath(response.data.tenant))
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Login failed. Please check your credentials.')
+      const detail = err.response?.data?.detail
+      if (Array.isArray(detail)) {
+        setError(detail.map((item: any) => item?.msg || 'Invalid input').join(', '))
+      } else {
+        setError(typeof detail === 'string' ? detail : 'Login failed. Please check your credentials.')
+      }
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleDevBypass = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const response = await axios.post(`${API}/api/v1/auth/dev-login`)
+      storeCustomerSession(response.data)
+      router.push(nextWorkspacePath(response.data.tenant))
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Dev bypass is only enabled in development.')
     } finally {
       setLoading(false)
     }
@@ -106,13 +121,32 @@ export default function LoginPage() {
             >
               {loading ? 'Signing in...' : 'Sign In'}
             </button>
+
+            {process.env.NODE_ENV === 'development' && (
+              <button
+                type="button"
+                onClick={handleDevBypass}
+                disabled={loading}
+                className="w-full border border-emerald-300 bg-emerald-50 text-emerald-800 py-2.5 rounded-lg text-sm font-semibold hover:bg-emerald-100 disabled:opacity-50 transition"
+              >
+                Dev Quick Login (Bypass)
+              </button>
+            )}
           </form>
 
-          <div className="mt-6 text-center text-sm text-gray-600">
-            Don't have an account?{' '}
-            <Link href="/signup" className="text-blue-600 hover:text-blue-700 font-semibold">
-              Sign up
-            </Link>
+          <div className="mt-6 text-center text-sm text-gray-600 space-y-2">
+            <div>
+              Don't have an account?{' '}
+              <Link href="/#pricing" className="text-blue-600 hover:text-blue-700 font-semibold">
+                Sign up
+              </Link>
+            </div>
+            <div>
+              Platform admin?{' '}
+              <Link href="/admin/login" className="text-gray-700 hover:text-gray-900 font-medium underline">
+                Sign in to Admin Console
+              </Link>
+            </div>
           </div>
         </div>
       </div>

@@ -4,7 +4,7 @@ SQLAlchemy models for IntraFlow
 
 import uuid
 from datetime import datetime
-from sqlalchemy import Column, String, Integer, Float, DateTime, Boolean, ForeignKey, Text, JSON, Enum
+from sqlalchemy import Column, String, Integer, Float, DateTime, Boolean, ForeignKey, Text, JSON, Enum, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.ext.declarative import declarative_base
@@ -61,9 +61,10 @@ class Tenant(Base):
     plan = Column(Enum(TenantPlan), nullable=False, default=TenantPlan.FREE)
     status = Column(Enum(TenantStatus), nullable=False, default=TenantStatus.ACTIVE)
     max_whatsapp_sessions = Column(Integer, default=1)
-    max_workflows = Column(Integer, default=3)
-    max_messages_per_month = Column(Integer, default=100)
+    max_workflows = Column(Integer, nullable=True)
+    max_messages_per_month = Column(Integer, nullable=True)
     stripe_customer_id = Column(String(255))
+    context = Column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     
@@ -89,6 +90,18 @@ class TenantUser(Base):
     tenant = relationship("Tenant", back_populates="users")
 
 
+class PlatformAdmin(Base):
+    __tablename__ = "platform_admins"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email = Column(String(255), unique=True, nullable=False)
+    password_hash = Column(String(255), nullable=False)
+    full_name = Column(String(255))
+    last_login_at = Column(DateTime)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 class WhatsAppSession(Base):
     __tablename__ = "whatsapp_sessions"
     
@@ -100,7 +113,7 @@ class WhatsAppSession(Base):
     qr_code = Column(Text)
     connected_at = Column(DateTime)
     last_active_at = Column(DateTime)
-    metadata = Column(JSONB, default={})
+    extra_metadata = Column("metadata", JSONB, default={})
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     
@@ -153,7 +166,7 @@ class User(Base):
     phone_number = Column(String(50))
     name = Column(String(255))
     preferences = Column(JSONB, default={})
-    metadata = Column(JSONB, default={})
+    extra_metadata = Column("metadata", JSONB, default={})
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     
@@ -172,7 +185,7 @@ class Conversation(Base):
     satisfaction_score = Column(Float)
     started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     ended_at = Column(DateTime)
-    metadata = Column(JSONB, default={})
+    extra_metadata = Column("metadata", JSONB, default={})
     
     user = relationship("User", back_populates="conversations")
     messages = relationship("Message", back_populates="conversation")
@@ -189,7 +202,7 @@ class Message(Base):
     direction = Column(String(20), nullable=False)
     content = Column(Text, nullable=False)
     message_type = Column(String(50), default="text")
-    metadata = Column(JSONB, default={})
+    extra_metadata = Column("metadata", JSONB, default={})
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     
     conversation = relationship("Conversation", back_populates="messages")

@@ -15,6 +15,46 @@ logger = logging.getLogger(__name__)
 
 class WorkflowService:
     """Service for workflow CRUD operations"""
+
+    def validate_definition(self, definition: Dict[str, Any]) -> None:
+        """Validate workflow graph structure (nodes, edges, no cycles)."""
+        if not isinstance(definition, dict):
+            raise ValueError("Workflow definition must be a dict")
+        nodes = definition.get("nodes")
+        if not isinstance(nodes, list) or len(nodes) == 0:
+            raise ValueError("Workflow definition must include a non-empty 'nodes' list")
+
+        node_ids = {str(n.get("id")) for n in nodes if isinstance(n, dict) and n.get("id")}
+        edges = definition.get("edges") or []
+        adj: Dict[str, List[str]] = {nid: [] for nid in node_ids}
+        for edge in edges:
+            if not isinstance(edge, dict):
+                continue
+            src = str(edge.get("source") or "")
+            tgt = str(edge.get("target") or "")
+            if src not in node_ids or tgt not in node_ids:
+                raise ValueError(f"Edge references unknown node: {src} -> {tgt}")
+            adj[src].append(tgt)
+
+        # Detect cycles using DFS
+        visiting, visited = set(), set()
+
+        def _has_cycle(node_id: str) -> bool:
+            if node_id in visiting:
+                return True
+            if node_id in visited:
+                return False
+            visiting.add(node_id)
+            for nxt in adj.get(node_id, []):
+                if _has_cycle(nxt):
+                    return True
+            visiting.remove(node_id)
+            visited.add(node_id)
+            return False
+
+        for nid in node_ids:
+            if _has_cycle(nid):
+                raise ValueError("Workflow definition contains a circular reference")
     
     async def create_workflow(
         self,
@@ -39,6 +79,9 @@ class WorkflowService:
         Returns:
             Created Workflow
         """
+        if not name or not name.strip():
+            raise ValueError("Workflow name cannot be empty")
+        self.validate_definition(definition)
         try:
             workflow = Workflow(
                 tenant_id=tenant_id,
@@ -218,6 +261,25 @@ class WorkflowService:
             logger.error(f"Error deleting workflow: {str(e)}", exc_info=True)
             raise
     
+    async def list_active_workflows(
+        self,
+        session: AsyncSession,
+        tenant_id: UUID,
+    ) -> List[Workflow]:
+        """Return all ACTIVE workflows for a tenant (default first, then most recently updated)."""
+        stmt = (
+            select(Workflow)
+            .where(
+                and_(
+                    Workflow.tenant_id == tenant_id,
+                    Workflow.status == WorkflowStatus.ACTIVE,
+                )
+            )
+            .order_by(Workflow.is_default.desc(), Workflow.updated_at.desc())
+        )
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
     async def get_active_workflow(
         self,
         session: AsyncSession,

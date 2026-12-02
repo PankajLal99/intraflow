@@ -5,7 +5,7 @@ Agent Orchestrator - Routes messages to appropriate specialized agents
 import logging
 from typing import Dict, Any, Optional
 from langchain_openai import ChatOpenAI
-from langchain_anthropic import ChatAnthropic
+from langchain_anthropic import ChatAnthropicMessages as ChatAnthropic
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.prompts import ChatPromptTemplate
 from langchain.output_parsers import PydanticOutputParser
@@ -56,13 +56,19 @@ Analyze the message and provide the intent, confidence (0-1), and appropriate ag
     def _get_llm(self):
         """Get LLM based on configuration"""
         if settings.LLM_PROVIDER == "openai":
-            if not settings.OPENAI_API_KEY:
-                raise ValueError("OPENAI_API_KEY is required for OpenAI provider")
+            api_key = settings.OPENROUTER_API_KEY or settings.OPENAI_API_KEY
+            if not api_key:
+                logger.warning(
+                    "OPENROUTER_API_KEY is not set. Signup and workflows still run; "
+                    "agent replies stay off until a key is added."
+                )
+                return None
             return ChatOpenAI(
                 model=settings.LLM_MODEL,
                 temperature=settings.LLM_TEMPERATURE,
                 max_tokens=settings.MAX_TOKENS,
-                api_key=settings.OPENAI_API_KEY
+                api_key=api_key,
+                base_url=settings.OPENROUTER_BASE_URL if settings.OPENROUTER_API_KEY else None,
             )
         elif settings.LLM_PROVIDER == "anthropic":
             if not settings.ANTHROPIC_API_KEY:
@@ -117,14 +123,40 @@ Analyze the message and provide the intent, confidence (0-1), and appropriate ag
         
         try:
             classification = await self.classify_intent(message)
-            
+            enabled = None
+            if context and isinstance(context.get("enabled_agents"), dict):
+                enabled = context["enabled_agents"]
+
+            agent_type = classification.agent_type
+            if agent_type not in ("product_search", "order_management", "customer_support"):
+                agent_type = "customer_support"
+
+            def is_on(name: str) -> bool:
+                if enabled is None:
+                    return True
+                return bool(enabled.get(name, True))
+
+            if not is_on(agent_type):
+                if agent_type != "customer_support" and is_on("customer_support"):
+                    agent_type = "customer_support"
+                else:
+                    return {
+                        "success": False,
+                        "response": "That assistant is turned off for this workspace.",
+                        "agentType": agent_type,
+                        "intent": classification.intent,
+                        "confidence": classification.confidence,
+                        "nextAction": "await_user_response",
+                        "metadata": {"disabled": True},
+                    }
+
             agent_response = None
             
-            if classification.agent_type == "product_search":
+            if agent_type == "product_search":
                 agent_response = await self.product_search_agent.process(
                     message, user_id, context
                 )
-            elif classification.agent_type == "order_management":
+            elif agent_type == "order_management":
                 agent_response = await self.order_management_agent.process(
                     message, user_id, context
                 )
@@ -136,7 +168,7 @@ Analyze the message and provide the intent, confidence (0-1), and appropriate ag
             return {
                 "success": True,
                 "response": agent_response,
-                "agentType": classification.agent_type,
+                "agentType": agent_type,
                 "intent": classification.intent,
                 "confidence": classification.confidence,
                 "nextAction": "await_user_response",

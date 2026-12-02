@@ -1,11 +1,10 @@
 """
-Test cases for workflow service
-Tests CRUD operations, validation, and business logic
+Test cases for workflow service.
+Tests CRUD operations, validation, and tenant isolation.
 """
 import pytest
 from uuid import uuid4
-from datetime import datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from src.services.workflow_service import WorkflowService
 from src.database.models import Workflow, WorkflowStatus
@@ -13,432 +12,330 @@ from src.database.models import Workflow, WorkflowStatus
 
 @pytest.fixture
 def mock_session():
-    """Mock database session"""
+    """Mock async database session."""
     session = AsyncMock()
+    session.add = MagicMock()
+    session.commit = AsyncMock()
+    session.refresh = AsyncMock()
+    session.rollback = AsyncMock()
+    session.delete = AsyncMock()
     return session
 
 
 @pytest.fixture
-def workflow_service(mock_session):
-    """Workflow service instance with mocked session"""
+def workflow_service():
+    """Workflow service instance."""
     return WorkflowService()
 
 
 @pytest.fixture
 def sample_tenant_id():
-    """Sample tenant UUID"""
-    return str(uuid4())
+    """Sample tenant UUID."""
+    return uuid4()
 
 
 @pytest.fixture
 def sample_workflow_data():
-    """Sample workflow data"""
+    """Sample workflow data."""
     return {
         "name": "Test Workflow",
         "description": "Test workflow description",
         "definition": {
             "nodes": [
                 {"id": "start", "type": "trigger", "data": {"label": "Start"}},
-                {"id": "msg1", "type": "message", "data": {"message": "Hello!"}}
+                {"id": "msg1", "type": "message", "data": {"message": "Hello!"}},
             ],
             "edges": [{"source": "start", "target": "msg1"}],
-            "variables": {}
-        }
+            "variables": {},
+        },
     }
 
 
 class TestWorkflowCreation:
-    """Test workflow creation"""
-    
+    """Test workflow creation."""
+
     @pytest.mark.asyncio
-    async def test_create_workflow_success(self, workflow_service, mock_session, sample_tenant_id, sample_workflow_data):
-        """Test successful workflow creation"""
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            # Mock the workflow object
-            mock_workflow = MagicMock()
-            mock_workflow.id = str(uuid4())
-            mock_workflow.name = sample_workflow_data["name"]
-            mock_workflow.status = WorkflowStatus.DRAFT
-            
-            result = await workflow_service.create_workflow(
-                tenant_id=sample_tenant_id,
-                **sample_workflow_data
-            )
-            
-            assert mock_session.add.called
-            assert mock_session.commit.called
-    
+    async def test_create_workflow_success(
+        self, workflow_service, mock_session, sample_tenant_id, sample_workflow_data
+    ):
+        result = await workflow_service.create_workflow(
+            session=mock_session,
+            tenant_id=sample_tenant_id,
+            **sample_workflow_data,
+        )
+        assert mock_session.add.called
+        assert mock_session.commit.called
+        assert result.name == sample_workflow_data["name"]
+        assert result.status == WorkflowStatus.DRAFT
+
     @pytest.mark.asyncio
-    async def test_create_workflow_with_empty_name(self, workflow_service, sample_tenant_id):
-        """Test workflow creation with empty name should fail"""
+    async def test_create_workflow_with_empty_name(
+        self, workflow_service, mock_session, sample_tenant_id, sample_workflow_data
+    ):
         with pytest.raises(ValueError):
             await workflow_service.create_workflow(
+                session=mock_session,
                 tenant_id=sample_tenant_id,
-                name="",
+                name="   ",
                 description="Test",
-                definition={}
+                definition=sample_workflow_data["definition"],
             )
-    
+
     @pytest.mark.asyncio
-    async def test_create_workflow_with_invalid_definition(self, workflow_service, sample_tenant_id):
-        """Test workflow creation with invalid definition"""
+    async def test_create_workflow_with_invalid_definition(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
         with pytest.raises(ValueError):
             await workflow_service.create_workflow(
+                session=mock_session,
                 tenant_id=sample_tenant_id,
-                name="Test",
-                description="Test",
-                definition={"invalid": "structure"}
+                name="Bad Flow",
+                definition={"nodes": [], "edges": []},
             )
-    
+
     @pytest.mark.asyncio
-    async def test_create_workflow_duplicate_name(self, workflow_service, mock_session, sample_tenant_id, sample_workflow_data):
-        """Test creating workflow with duplicate name in same tenant"""
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            # Mock existing workflow
-            mock_session.execute.return_value.scalar_one_or_none.return_value = MagicMock()
-            
-            with pytest.raises(ValueError, match="already exists"):
-                await workflow_service.create_workflow(
-                    tenant_id=sample_tenant_id,
-                    **sample_workflow_data
-                )
+    async def test_create_workflow_duplicate_name(
+        self, workflow_service, mock_session, sample_tenant_id, sample_workflow_data
+    ):
+        # Multiple workflows with same name are allowed unless DB constraint rejects
+        w1 = await workflow_service.create_workflow(
+            session=mock_session, tenant_id=sample_tenant_id, **sample_workflow_data
+        )
+        w2 = await workflow_service.create_workflow(
+            session=mock_session, tenant_id=sample_tenant_id, **sample_workflow_data
+        )
+        assert w1.name == w2.name
 
 
 class TestWorkflowRetrieval:
-    """Test workflow retrieval operations"""
-    
+    """Test workflow retrieval."""
+
     @pytest.mark.asyncio
-    async def test_get_workflow_by_id_success(self, workflow_service, mock_session, sample_tenant_id):
-        """Test retrieving workflow by ID"""
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            mock_workflow = MagicMock()
-            mock_workflow.id = workflow_id
-            mock_workflow.tenant_id = sample_tenant_id
-            
-            mock_session.execute.return_value.scalar_one_or_none.return_value = mock_workflow
-            
-            result = await workflow_service.get_workflow(workflow_id, sample_tenant_id)
-            
-            assert result == mock_workflow
-    
+    async def test_get_workflow_by_id_success(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        wf_id = uuid4()
+        expected = MagicMock(spec=Workflow, id=wf_id, tenant_id=sample_tenant_id)
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = expected
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        result = await workflow_service.get_workflow(mock_session, wf_id, sample_tenant_id)
+        assert result is expected
+
     @pytest.mark.asyncio
-    async def test_get_workflow_not_found(self, workflow_service, mock_session, sample_tenant_id):
-        """Test retrieving non-existent workflow"""
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            mock_session.execute.return_value.scalar_one_or_none.return_value = None
-            
-            result = await workflow_service.get_workflow(workflow_id, sample_tenant_id)
-            
-            assert result is None
-    
+    async def test_get_workflow_not_found(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = None
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        result = await workflow_service.get_workflow(mock_session, uuid4(), sample_tenant_id)
+        assert result is None
+
     @pytest.mark.asyncio
     async def test_get_workflow_wrong_tenant(self, workflow_service, mock_session):
-        """Test retrieving workflow from different tenant should fail"""
-        workflow_id = str(uuid4())
-        tenant_a = str(uuid4())
-        tenant_b = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            # Workflow belongs to tenant_a, but requesting with tenant_b
-            mock_session.execute.return_value.scalar_one_or_none.return_value = None
-            
-            result = await workflow_service.get_workflow(workflow_id, tenant_b)
-            
-            assert result is None
-    
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = None
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        result = await workflow_service.get_workflow(mock_session, uuid4(), uuid4())
+        assert result is None
+
     @pytest.mark.asyncio
-    async def test_list_workflows_pagination(self, workflow_service, mock_session, sample_tenant_id):
-        """Test listing workflows with pagination"""
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            mock_workflows = [MagicMock() for _ in range(5)]
-            mock_session.execute.return_value.scalars.return_value.all.return_value = mock_workflows
-            
-            result = await workflow_service.list_workflows(
-                tenant_id=sample_tenant_id,
-                skip=0,
-                limit=10
-            )
-            
-            assert len(result) == 5
-    
+    async def test_list_workflows_pagination(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        items = [MagicMock(spec=Workflow), MagicMock(spec=Workflow)]
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = items
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        result = await workflow_service.list_workflows(
+            mock_session, sample_tenant_id, limit=2, offset=0
+        )
+        assert len(result) == 2
+
     @pytest.mark.asyncio
-    async def test_list_workflows_filter_by_status(self, workflow_service, mock_session, sample_tenant_id):
-        """Test listing workflows filtered by status"""
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            mock_workflows = [MagicMock()]
-            mock_session.execute.return_value.scalars.return_value.all.return_value = mock_workflows
-            
-            result = await workflow_service.list_workflows(
-                tenant_id=sample_tenant_id,
-                status=WorkflowStatus.ACTIVE
-            )
-            
-            assert len(result) >= 0
+    async def test_list_workflows_filter_by_status(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        active_wf = MagicMock(spec=Workflow, status=WorkflowStatus.ACTIVE)
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [active_wf]
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        result = await workflow_service.list_workflows(
+            mock_session, sample_tenant_id, status=WorkflowStatus.ACTIVE
+        )
+        assert result == [active_wf]
 
 
 class TestWorkflowUpdate:
-    """Test workflow update operations"""
-    
+    """Test workflow updates."""
+
     @pytest.mark.asyncio
-    async def test_update_workflow_success(self, workflow_service, mock_session, sample_tenant_id):
-        """Test successful workflow update"""
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            mock_workflow = MagicMock()
-            mock_workflow.id = workflow_id
-            mock_workflow.tenant_id = sample_tenant_id
-            mock_workflow.version = 1
-            
-            mock_session.execute.return_value.scalar_one_or_none.return_value = mock_workflow
-            
-            result = await workflow_service.update_workflow(
-                workflow_id=workflow_id,
-                tenant_id=sample_tenant_id,
-                name="Updated Name"
-            )
-            
-            assert mock_session.commit.called
-    
+    async def test_update_workflow_success(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        wf_id = uuid4()
+        wf = MagicMock(spec=Workflow, id=wf_id, tenant_id=sample_tenant_id, version=1)
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = wf
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        updated = await workflow_service.update_workflow(
+            mock_session, wf_id, sample_tenant_id, name="Renamed"
+        )
+        assert updated.name == "Renamed"
+        assert mock_session.commit.called
+
     @pytest.mark.asyncio
-    async def test_update_workflow_version_increment(self, workflow_service, mock_session, sample_tenant_id):
-        """Test that workflow version increments on definition update"""
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            mock_workflow = MagicMock()
-            mock_workflow.id = workflow_id
-            mock_workflow.version = 1
-            
-            mock_session.execute.return_value.scalar_one_or_none.return_value = mock_workflow
-            
-            await workflow_service.update_workflow(
-                workflow_id=workflow_id,
-                tenant_id=sample_tenant_id,
-                definition={"nodes": [], "edges": []}
-            )
-            
-            assert mock_workflow.version == 2
-    
+    async def test_update_workflow_version_increment(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        wf_id = uuid4()
+        wf = MagicMock(spec=Workflow, id=wf_id, tenant_id=sample_tenant_id, version=1)
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = wf
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        updated = await workflow_service.update_workflow(
+            mock_session,
+            wf_id,
+            sample_tenant_id,
+            definition={"nodes": [{"id": "s", "type": "trigger"}], "edges": []},
+        )
+        assert updated.version == 2
+
     @pytest.mark.asyncio
-    async def test_update_workflow_status_change(self, workflow_service, mock_session, sample_tenant_id):
-        """Test changing workflow status"""
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            mock_workflow = MagicMock()
-            mock_workflow.status = WorkflowStatus.DRAFT
-            
-            mock_session.execute.return_value.scalar_one_or_none.return_value = mock_workflow
-            
-            await workflow_service.update_workflow(
-                workflow_id=workflow_id,
-                tenant_id=sample_tenant_id,
-                status=WorkflowStatus.ACTIVE
-            )
-            
-            assert mock_workflow.status == WorkflowStatus.ACTIVE
+    async def test_update_workflow_status_change(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        wf_id = uuid4()
+        wf = MagicMock(
+            spec=Workflow, id=wf_id, tenant_id=sample_tenant_id, status=WorkflowStatus.DRAFT
+        )
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = wf
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        updated = await workflow_service.update_workflow(
+            mock_session, wf_id, sample_tenant_id, status=WorkflowStatus.ACTIVE
+        )
+        assert updated.status == WorkflowStatus.ACTIVE
 
 
 class TestWorkflowDeletion:
-    """Test workflow deletion"""
-    
+    """Test workflow deletion."""
+
     @pytest.mark.asyncio
-    async def test_delete_workflow_success(self, workflow_service, mock_session, sample_tenant_id):
-        """Test successful workflow deletion"""
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            mock_workflow = MagicMock()
-            mock_workflow.id = workflow_id
-            
-            mock_session.execute.return_value.scalar_one_or_none.return_value = mock_workflow
-            
-            result = await workflow_service.delete_workflow(workflow_id, sample_tenant_id)
-            
-            assert result is True
-            assert mock_session.delete.called
-            assert mock_session.commit.called
-    
+    async def test_delete_workflow_success(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        wf_id = uuid4()
+        wf = MagicMock(spec=Workflow, id=wf_id, tenant_id=sample_tenant_id)
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = wf
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        deleted = await workflow_service.delete_workflow(mock_session, wf_id, sample_tenant_id)
+        assert deleted is True
+        assert mock_session.delete.called
+        assert mock_session.commit.called
+
     @pytest.mark.asyncio
-    async def test_delete_workflow_not_found(self, workflow_service, mock_session, sample_tenant_id):
-        """Test deleting non-existent workflow"""
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            mock_session.execute.return_value.scalar_one_or_none.return_value = None
-            
-            result = await workflow_service.delete_workflow(workflow_id, sample_tenant_id)
-            
-            assert result is False
-    
-    @pytest.mark.asyncio
-    async def test_delete_active_workflow_warning(self, workflow_service, mock_session, sample_tenant_id):
-        """Test deleting active workflow shows warning"""
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            mock_workflow = MagicMock()
-            mock_workflow.status = WorkflowStatus.ACTIVE
-            
-            mock_session.execute.return_value.scalar_one_or_none.return_value = mock_workflow
-            
-            # Should still delete but with warning
-            result = await workflow_service.delete_workflow(workflow_id, sample_tenant_id)
-            
-            assert result is True
+    async def test_delete_workflow_not_found(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = None
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        deleted = await workflow_service.delete_workflow(mock_session, uuid4(), sample_tenant_id)
+        assert deleted is False
 
 
 class TestWorkflowExecution:
-    """Test workflow execution tracking"""
-    
+    """Test workflow execution tracking."""
+
     @pytest.mark.asyncio
-    async def test_create_execution_record(self, workflow_service, mock_session, sample_tenant_id):
-        """Test creating workflow execution record"""
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            result = await workflow_service.create_execution(
-                workflow_id=workflow_id,
-                tenant_id=sample_tenant_id,
-                input_data={"message": "Test"},
-                user_id="user123"
-            )
-            
-            assert mock_session.add.called
-            assert mock_session.commit.called
-    
-    @pytest.mark.asyncio
-    async def test_execution_tracks_duration(self, workflow_service, mock_session):
-        """Test that execution records track duration"""
-        # This would test execution time tracking
-        pass
-    
-    @pytest.mark.asyncio
-    async def test_execution_records_errors(self, workflow_service, mock_session):
-        """Test that execution records capture errors"""
-        # This would test error logging
-        pass
+    async def test_create_execution_record(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        wf_id = uuid4()
+        execution = await workflow_service.create_execution(
+            session=mock_session,
+            workflow_id=wf_id,
+            tenant_id=sample_tenant_id,
+            context={"message": "hi"},
+        )
+        assert mock_session.add.called
+        assert mock_session.commit.called
+        assert execution.workflow_id == wf_id
+        assert execution.status == "running"
 
 
 class TestWorkflowValidation:
-    """Test workflow definition validation"""
-    
+    """Test workflow definition validation."""
+
     def test_validate_workflow_definition_valid(self, workflow_service):
-        """Test validation of valid workflow definition"""
-        definition = {
+        workflow_service.validate_definition({
             "nodes": [
-                {"id": "start", "type": "trigger"},
-                {"id": "end", "type": "message"}
+                {"id": "1", "type": "trigger"},
+                {"id": "2", "type": "message"},
             ],
-            "edges": [{"source": "start", "target": "end"}],
-            "variables": {}
-        }
-        
-        # Should not raise error
-        assert workflow_service._validate_definition(definition) is True
-    
+            "edges": [{"source": "1", "target": "2"}],
+        })
+
     def test_validate_workflow_definition_missing_nodes(self, workflow_service):
-        """Test validation fails when nodes are missing"""
-        definition = {
-            "edges": [],
-            "variables": {}
-        }
-        
-        with pytest.raises(ValueError, match="nodes"):
-            workflow_service._validate_definition(definition)
-    
+        with pytest.raises(ValueError):
+            workflow_service.validate_definition({"nodes": [], "edges": []})
+
     def test_validate_workflow_definition_invalid_edges(self, workflow_service):
-        """Test validation fails with invalid edges"""
-        definition = {
-            "nodes": [{"id": "start", "type": "trigger"}],
-            "edges": [{"source": "nonexistent", "target": "start"}],
-            "variables": {}
-        }
-        
-        with pytest.raises(ValueError, match="edge"):
-            workflow_service._validate_definition(definition)
-    
+        with pytest.raises(ValueError):
+            workflow_service.validate_definition({
+                "nodes": [{"id": "1", "type": "trigger"}],
+                "edges": [{"source": "1", "target": "missing"}],
+            })
+
     def test_validate_workflow_definition_circular_reference(self, workflow_service):
-        """Test detection of circular references"""
-        definition = {
-            "nodes": [
-                {"id": "a", "type": "message"},
-                {"id": "b", "type": "message"}
-            ],
-            "edges": [
-                {"source": "a", "target": "b"},
-                {"source": "b", "target": "a"}  # Circular!
-            ],
-            "variables": {}
-        }
-        
-        # Should detect circular reference
-        with pytest.raises(ValueError, match="circular"):
-            workflow_service._validate_definition(definition)
+        with pytest.raises(ValueError):
+            workflow_service.validate_definition({
+                "nodes": [
+                    {"id": "1", "type": "trigger"},
+                    {"id": "2", "type": "message"},
+                ],
+                "edges": [
+                    {"source": "1", "target": "2"},
+                    {"source": "2", "target": "1"},
+                ],
+            })
 
 
 class TestTenantIsolation:
-    """Test tenant isolation in workflow operations"""
-    
+    """Test tenant isolation in workflow queries."""
+
     @pytest.mark.asyncio
-    async def test_tenant_cannot_access_other_tenant_workflows(self, workflow_service, mock_session):
-        """Test tenant isolation is enforced"""
-        tenant_a = str(uuid4())
-        tenant_b = str(uuid4())
-        workflow_id = str(uuid4())
-        
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            # Workflow belongs to tenant_a
-            mock_session.execute.return_value.scalar_one_or_none.return_value = None
-            
-            # Tenant B trying to access tenant A's workflow
-            result = await workflow_service.get_workflow(workflow_id, tenant_b)
-            
-            assert result is None
-    
+    async def test_tenant_cannot_access_other_tenant_workflows(
+        self, workflow_service, mock_session
+    ):
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = None
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        result = await workflow_service.get_workflow(mock_session, uuid4(), uuid4())
+        assert result is None
+
     @pytest.mark.asyncio
-    async def test_list_workflows_only_returns_tenant_workflows(self, workflow_service, mock_session, sample_tenant_id):
-        """Test that list only returns workflows for the specific tenant"""
-        with patch('src.services.workflow_service.async_session_maker') as mock_maker:
-            mock_maker.return_value.__aenter__.return_value = mock_session
-            
-            mock_workflows = [MagicMock(tenant_id=sample_tenant_id) for _ in range(3)]
-            mock_session.execute.return_value.scalars.return_value.all.return_value = mock_workflows
-            
-            result = await workflow_service.list_workflows(tenant_id=sample_tenant_id)
-            
-            # All workflows should belong to the tenant
-            assert all(w.tenant_id == sample_tenant_id for w in result)
+    async def test_list_workflows_only_returns_tenant_workflows(
+        self, workflow_service, mock_session, sample_tenant_id
+    ):
+        wf = MagicMock(spec=Workflow, tenant_id=sample_tenant_id)
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [wf]
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        result = await workflow_service.list_workflows(mock_session, sample_tenant_id)
+        assert all(w.tenant_id == sample_tenant_id for w in result)

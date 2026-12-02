@@ -69,6 +69,7 @@ export default function LandingPage() {
   const pricing = [
     {
       name: 'Starter',
+      slug: 'starter',
       price: '$49',
       period: '/month',
       description: 'Perfect for small businesses',
@@ -84,6 +85,7 @@ export default function LandingPage() {
     },
     {
       name: 'Professional',
+      slug: 'professional',
       price: '$199',
       period: '/month',
       description: 'For growing companies',
@@ -101,6 +103,7 @@ export default function LandingPage() {
     },
     {
       name: 'Enterprise',
+      slug: 'enterprise',
       price: 'Custom',
       period: '',
       description: 'For large organizations',
@@ -146,7 +149,7 @@ export default function LandingPage() {
                 Login
               </Link>
               <Link 
-                href="/signup" 
+                href="/#pricing" 
                 className="bg-gradient-to-r from-blue-600 to-purple-600 text-white px-6 py-2 rounded-lg hover:shadow-lg transition-all transform hover:scale-105"
               >
                 Get Started Free
@@ -171,7 +174,7 @@ export default function LandingPage() {
               <a href="#pricing" className="block text-gray-700 hover:text-blue-600">Pricing</a>
               <a href="#about" className="block text-gray-700 hover:text-blue-600">About</a>
               <Link href="/login" className="block text-gray-700 hover:text-blue-600">Login</Link>
-              <Link href="/signup" className="block bg-blue-600 text-white px-4 py-2 rounded-lg text-center">
+              <Link href="/#pricing" className="block bg-blue-600 text-white px-4 py-2 rounded-lg text-center">
                 Get Started Free
               </Link>
             </div>
@@ -201,7 +204,7 @@ export default function LandingPage() {
 
           <div className="flex flex-col sm:flex-row gap-4 justify-center mb-12">
             <Link 
-              href="/signup"
+              href="/#pricing"
               className="group bg-gradient-to-r from-blue-600 to-purple-600 text-white px-8 py-4 rounded-xl hover:shadow-2xl transition-all transform hover:scale-105 flex items-center justify-center space-x-2"
             >
               <span className="font-semibold">Start Free Trial</span>
@@ -354,7 +357,7 @@ export default function LandingPage() {
                 </ul>
 
                 <Link
-                  href="/signup"
+                  href={`/signup?plan=${plan.slug}`}
                   className={`block text-center py-3 rounded-xl font-semibold transition-all ${
                     plan.popular
                       ? 'bg-gradient-to-r from-blue-600 to-purple-600 text-white hover:shadow-lg transform hover:scale-105'
@@ -380,7 +383,7 @@ export default function LandingPage() {
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link
-              href="/signup"
+              href="/#pricing"
               className="bg-white text-blue-600 px-8 py-4 rounded-xl font-semibold hover:shadow-2xl transition-all transform hover:scale-105"
             >
               Start Free 14-Day Trial

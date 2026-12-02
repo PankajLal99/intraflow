@@ -149,3 +149,47 @@ async def handle_webhook(
 async def webhook_health():
     """Health check for webhook endpoint"""
     return {"status": "healthy", "service": "webhook-handler"}
+
+
+@router.get("/meta")
+async def verify_meta_webhook(request: Request):
+    """Verify Meta WhatsApp Cloud API webhook challenge."""
+    from fastapi.responses import PlainTextResponse
+    from src.config.settings import settings
+
+    params = request.query_params
+    mode = params.get("hub.mode")
+    token = params.get("hub.verify_token")
+    challenge = params.get("hub.challenge") or ""
+    if mode == "subscribe" and token == settings.META_WHATSAPP_VERIFY_TOKEN:
+        return PlainTextResponse(content=challenge, status_code=200)
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid Meta verify token")
+
+
+@router.post("/meta")
+async def handle_meta_webhook(request: Request):
+    """Handle incoming Meta WhatsApp Cloud API webhook events."""
+    payload = await request.json()
+    queued = 0
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            value = change.get("value") or {}
+            metadata = value.get("metadata") or {}
+            phone_number_id = metadata.get("phone_number_id") or ""
+            for msg in value.get("messages") or []:
+                if msg.get("type") == "text":
+                    body = (msg.get("text") or {}).get("body") or ""
+                    await queue_message({
+                        "provider": "meta",
+                        "phone_number_id": phone_number_id,
+                        "message_id": msg.get("id") or "",
+                        "session_id": phone_number_id or "meta-cloud",
+                        "from": msg.get("from") or "",
+                        "to": metadata.get("display_phone_number") or phone_number_id,
+                        "body": body,
+                        "type": "text",
+                        "timestamp": int(msg.get("timestamp") or 0),
+                    })
+                    webhook_counter.labels(event_type="meta_message", status="queued").inc()
+                    queued += 1
+    return {"status": "success", "queued": queued}

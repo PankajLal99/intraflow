@@ -1,185 +1,102 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { 
-  MessageCircle, TrendingUp, Users, Workflow, 
-  ArrowUp, ArrowDown, Activity 
-} from 'lucide-react'
+import { useEffect, useState } from 'react'
 import axios from 'axios'
+import { Activity, MessageCircle, Users, Workflow } from 'lucide-react'
+
+const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+
+interface Analytics {
+  workflows: { total: number; draft: number; active: number; paused: number }
+  conversations: { total: number; steered: number; completed: number }
+  messages: { inbound: number; outbound: number }
+  by_workflow: { name: string; count: number }[]
+}
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState({
-    totalMessages: 1247,
-    activeWorkflows: 5,
-    conversations: 89,
-    responseTime: '1.2s'
-  })
+  const [data, setData] = useState<Analytics | null>(null)
+  const [error, setError] = useState('')
+  const [workspace, setWorkspace] = useState('')
 
-  const [recentActivity, setRecentActivity] = useState([
-    { id: 1, user: '+1234567890', message: 'Order tracking inquiry', time: '2 min ago', status: 'completed' },
-    { id: 2, user: '+1987654321', message: 'Product search', time: '5 min ago', status: 'completed' },
-    { id: 3, user: '+1555123456', message: 'Customer support', time: '8 min ago', status: 'in_progress' },
-  ])
+  useEffect(() => {
+    const tenant = JSON.parse(localStorage.getItem('tenant') || '{}')
+    setWorkspace(tenant.name || '')
+    const token = localStorage.getItem('token')
+    axios
+      .get(`${API}/api/v1/analytics/`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((response) => setData(response.data))
+      .catch(() => setError('Could not load this workspace.'))
+  }, [])
+
+  const messages = (data?.messages.inbound || 0) + (data?.messages.outbound || 0)
+  const max = Math.max(1, ...(data?.by_workflow.map((row) => row.count) || [1]))
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div>
-        <h1 className="text-3xl font-bold text-gray-900">Dashboard</h1>
-        <p className="text-gray-600 mt-1">Welcome back! Here's what's happening.</p>
+        <h1 className="text-3xl font-bold text-gray-900">{workspace || 'Dashboard'}</h1>
+        <p className="mt-1 text-gray-600">Your workspace. Counts come from your workflows and conversations.</p>
       </div>
-
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-white p-6 rounded-xl border">
-          <div className="flex items-center justify-between mb-4">
-            <div className="p-3 bg-blue-100 rounded-lg">
-              <MessageCircle className="h-6 w-6 text-blue-600" />
-            </div>
-            <span className="flex items-center text-green-600 text-sm font-semibold">
-              <ArrowUp className="h-4 w-4 mr-1" />
-              12%
-            </span>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">{stats.totalMessages}</p>
-          <p className="text-sm text-gray-600 mt-1">Total Messages</p>
-        </div>
-
-        <div className="bg-white p-6 rounded-xl border">
-          <div className="flex items-center justify-between mb-4">
-            <div className="p-3 bg-green-100 rounded-lg">
-              <Workflow className="h-6 w-6 text-green-600" />
-            </div>
-            <span className="flex items-center text-green-600 text-sm font-semibold">
-              <ArrowUp className="h-4 w-4 mr-1" />
-              5%
-            </span>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">{stats.activeWorkflows}</p>
-          <p className="text-sm text-gray-600 mt-1">Active Workflows</p>
-        </div>
-
-        <div className="bg-white p-6 rounded-xl border">
-          <div className="flex items-center justify-between mb-4">
-            <div className="p-3 bg-purple-100 rounded-lg">
-              <Users className="h-6 w-6 text-purple-600" />
-            </div>
-            <span className="flex items-center text-green-600 text-sm font-semibold">
-              <ArrowUp className="h-4 w-4 mr-1" />
-              8%
-            </span>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">{stats.conversations}</p>
-          <p className="text-sm text-gray-600 mt-1">Conversations</p>
-        </div>
-
-        <div className="bg-white p-6 rounded-xl border">
-          <div className="flex items-center justify-between mb-4">
-            <div className="p-3 bg-orange-100 rounded-lg">
-              <Activity className="h-6 w-6 text-orange-600" />
-            </div>
-            <span className="flex items-center text-green-600 text-sm font-semibold">
-              <ArrowDown className="h-4 w-4 mr-1" />
-              15%
-            </span>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">{stats.responseTime}</p>
-          <p className="text-sm text-gray-600 mt-1">Avg Response Time</p>
-        </div>
-      </div>
-
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Messages Chart */}
-        <div className="bg-white p-6 rounded-xl border">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Message Volume</h3>
-          <div className="h-64 flex items-end justify-between space-x-2">
-            {[40, 65, 45, 80, 55, 70, 90].map((height, i) => (
-              <div
-                key={i}
-                className="flex-1 bg-blue-500 rounded-t-lg hover:bg-blue-600 transition cursor-pointer"
-                style={{ height: `${height}%` }}
-                title={`Day ${i + 1}`}
-              />
-            ))}
-          </div>
-          <div className="flex justify-between mt-4 text-sm text-gray-600">
-            <span>Mon</span>
-            <span>Tue</span>
-            <span>Wed</span>
-            <span>Thu</span>
-            <span>Fri</span>
-            <span>Sat</span>
-            <span>Sun</span>
-          </div>
-        </div>
-
-        {/* Agent Performance */}
-        <div className="bg-white p-6 rounded-xl border">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Agent Performance</h3>
-          <div className="space-y-4">
-            <div>
-              <div className="flex justify-between text-sm mb-2">
-                <span className="text-gray-600">Product Search</span>
-                <span className="font-semibold">85%</span>
+      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+      {!data && !error && <p className="text-gray-600">Loading your workspace…</p>}
+      {data && (
+        <>
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border bg-white p-6">
+              <div className="mb-4 w-fit rounded-lg bg-blue-100 p-3">
+                <MessageCircle className="h-6 w-6 text-blue-600" />
               </div>
-              <div className="w-full bg-gray-200 rounded-full h-2">
-                <div className="bg-green-500 h-2 rounded-full" style={{ width: '85%' }} />
-              </div>
+              <p className="text-2xl font-bold text-gray-900">{messages}</p>
+              <p className="mt-1 text-sm text-gray-600">Messages</p>
+              <p className="mt-2 text-xs text-gray-500">{data.messages.inbound} in · {data.messages.outbound} out</p>
             </div>
-            <div>
-              <div className="flex justify-between text-sm mb-2">
-                <span className="text-gray-600">Order Management</span>
-                <span className="font-semibold">92%</span>
+            <div className="rounded-xl border bg-white p-6">
+              <div className="mb-4 w-fit rounded-lg bg-green-100 p-3">
+                <Workflow className="h-6 w-6 text-green-600" />
               </div>
-              <div className="w-full bg-gray-200 rounded-full h-2">
-                <div className="bg-green-500 h-2 rounded-full" style={{ width: '92%' }} />
-              </div>
+              <p className="text-2xl font-bold text-gray-900">{data.workflows.active}</p>
+              <p className="mt-1 text-sm text-gray-600">Active workflows</p>
+              <p className="mt-2 text-xs text-gray-500">{data.workflows.total} total · {data.workflows.draft} draft</p>
             </div>
-            <div>
-              <div className="flex justify-between text-sm mb-2">
-                <span className="text-gray-600">Customer Support</span>
-                <span className="font-semibold">78%</span>
+            <div className="rounded-xl border bg-white p-6">
+              <div className="mb-4 w-fit rounded-lg bg-purple-100 p-3">
+                <Users className="h-6 w-6 text-purple-600" />
               </div>
-              <div className="w-full bg-gray-200 rounded-full h-2">
-                <div className="bg-yellow-500 h-2 rounded-full" style={{ width: '78%' }} />
+              <p className="text-2xl font-bold text-gray-900">{data.conversations.total}</p>
+              <p className="mt-1 text-sm text-gray-600">Conversations</p>
+              <p className="mt-2 text-xs text-gray-500">{data.conversations.completed} completed</p>
+            </div>
+            <div className="rounded-xl border bg-white p-6">
+              <div className="mb-4 w-fit rounded-lg bg-orange-100 p-3">
+                <Activity className="h-6 w-6 text-orange-600" />
               </div>
+              <p className="text-2xl font-bold text-gray-900">{data.conversations.steered}</p>
+              <p className="mt-1 text-sm text-gray-600">Steered back</p>
+              <p className="mt-2 text-xs text-gray-500">Messages the parent agent stopped</p>
             </div>
           </div>
-        </div>
-      </div>
-
-      {/* Recent Activity */}
-      <div className="bg-white rounded-xl border">
-        <div className="p-6 border-b">
-          <h3 className="text-lg font-semibold text-gray-900">Recent Activity</h3>
-        </div>
-        <div className="divide-y">
-          {recentActivity.map((activity) => (
-            <div key={activity.id} className="p-6 flex items-center justify-between hover:bg-gray-50 transition">
-              <div className="flex items-center">
-                <div className="h-10 w-10 rounded-full bg-blue-100 flex items-center justify-center">
-                  <MessageCircle className="h-5 w-5 text-blue-600" />
-                </div>
-                <div className="ml-4">
-                  <p className="font-medium text-gray-900">{activity.user}</p>
-                  <p className="text-sm text-gray-600">{activity.message}</p>
-                </div>
-              </div>
-              <div className="text-right">
-                <p className="text-sm text-gray-600">{activity.time}</p>
-                <span className={`inline-block px-2 py-1 rounded-full text-xs font-semibold ${
-                  activity.status === 'completed' 
-                    ? 'bg-green-100 text-green-800' 
-                    : 'bg-yellow-100 text-yellow-800'
-                }`}>
-                  {activity.status}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+          <div className="rounded-xl border bg-white p-6">
+            <h2 className="text-lg font-semibold text-gray-900">Conversations by workflow</h2>
+            {data.by_workflow.length === 0 ? (
+              <p className="mt-3 text-sm text-gray-600">No conversations yet. Run a workflow test and it will show up here.</p>
+            ) : (
+              <ul className="mt-4 space-y-3">
+                {data.by_workflow.map((row) => (
+                  <li key={row.name}>
+                    <div className="mb-1 flex justify-between text-sm text-gray-900">
+                      <span className="truncate pr-3">{row.name}</span>
+                      <span>{row.count}</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-gray-100">
+                      <div className="h-2 rounded-full bg-blue-600" style={{ width: `${Math.round((row.count / max) * 100)}%` }} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
+      )}
     </div>
   )
 }

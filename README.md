@@ -60,8 +60,6 @@ This system enables businesses to automate WhatsApp customer interactions using 
 - 🚧 Integration tests (unit tests complete)
 - 🚧 Deployment validation
 
-**Read More**: [STATUS.md](STATUS.md) | [PROGRESS.md](PROGRESS.md)
-
 ---
 
 ## 🏗️ Architecture
@@ -84,25 +82,35 @@ Specialized Agents (LangChain)
 Monitoring (Prometheus + Grafana + Loki)
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed architecture documentation.
+How this project started, and which decisions stuck: [docs/ORIGIN.md](docs/ORIGIN.md).
 
-## 📚 Documentation
+Environment template: [.env.example](.env.example)
 
-- **[RESEARCH.md](RESEARCH.md)** - Comprehensive research on WhatsApp APIs, OpenWA, OpenBot, and agentic frameworks
-- **[ARCHITECTURE.md](ARCHITECTURE.md)** - Detailed system architecture, data flows, and component specifications
-- **[.env.example](.env.example)** - Environment configuration template
+## Local setup (no Docker)
 
-## 🚀 Quick Start
+Needs PostgreSQL and Redis on the machine, plus conda (or any Python 3.11). The frontend is Next.js.
 
-### Prerequisites
+```bash
+# API
+conda create -y -n intraflow python=3.11
+conda activate intraflow
+cd agent-orchestrator
+cp .env.example .env   # then set DATABASE_URL and REDIS_URL for localhost
+pip install -r requirements.txt
+uvicorn src.main:app --reload --port 8000
 
-- Docker and Docker Compose installed
-- A spare phone number for WhatsApp (not your main business number)
-- LLM API key (OpenAI, Anthropic, or Google)
-- 8GB RAM minimum (16GB recommended)
-- Linux or macOS (Windows with WSL2)
+# Web app, from frontend/
+npm install
+npm run dev
+```
 
-### Installation
+App: http://localhost:3000. API: http://localhost:8000. OpenWA and the monitoring stack are only in `docker-compose.yml`, for when you want a live WhatsApp session.
+
+## Docker stack
+
+`docker-compose.yml` still starts OpenWA, the API, PostgreSQL, Redis, Prometheus, Grafana, and Loki together. Use that when you want the full gateway, not for day-to-day UI work.
+
+### Docker installation
 
 1. **Clone the repository**
 
@@ -333,7 +341,6 @@ Then implement API calls in:
 | Google Gemini Flash | ~50k tokens | $1-5 |
 | **Total** | | **$70-85/month** |
 
-See [RESEARCH.md](RESEARCH.md) for detailed cost analysis.
 
 ## 🔄 Scaling
 
@@ -351,7 +358,6 @@ See [RESEARCH.md](RESEARCH.md) for detailed cost analysis.
 - Managed services (RDS, ElastiCache)
 - Multi-region deployment
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for scaling strategies.
 
 ## 🐛 Troubleshooting
 

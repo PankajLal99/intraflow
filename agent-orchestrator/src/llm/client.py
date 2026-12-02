@@ -5,7 +5,7 @@ LLM client wrapper for multiple providers
 import logging
 from typing import Optional, List, Dict, Any
 from langchain_openai import ChatOpenAI
-from langchain_anthropic import ChatAnthropic
+from langchain_anthropic import ChatAnthropicMessages as ChatAnthropic
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.schema import HumanMessage, SystemMessage, AIMessage
 from src.config.settings import settings
@@ -42,14 +42,16 @@ class LLMClient:
         """Initialize the appropriate LLM client"""
         try:
             if self.provider == "openai":
-                if not settings.OPENAI_API_KEY:
-                    raise ValueError("OPENAI_API_KEY not set")
+                api_key = settings.OPENROUTER_API_KEY or settings.OPENAI_API_KEY
+                if not api_key:
+                    raise ValueError("OPENROUTER_API_KEY not set")
                 
                 return ChatOpenAI(
                     model=self.model,
                     temperature=self.temperature,
                     max_tokens=settings.MAX_TOKENS,
-                    api_key=settings.OPENAI_API_KEY
+                    api_key=api_key,
+                    base_url=settings.OPENROUTER_BASE_URL if settings.OPENROUTER_API_KEY else None,
                 )
             
             elif self.provider == "anthropic":

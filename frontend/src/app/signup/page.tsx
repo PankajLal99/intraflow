@@ -1,16 +1,35 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import axios from 'axios'
+import { API, nextWorkspacePath, storeCustomerSession } from '@/lib/workspace'
 import { 
   Mail, Lock, Building, Eye, EyeOff, CheckCircle2, 
   AlertCircle, Loader2, ArrowRight, MessageSquare 
 } from 'lucide-react'
 
+const PLAN_IDS = ['starter', 'professional', 'enterprise']
+const PLAN_NAMES: Record<string, string> = {
+  starter: 'Starter',
+  professional: 'Professional',
+  enterprise: 'Enterprise',
+}
+
 export default function SignupPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50" />}>
+      <SignupForm />
+    </Suspense>
+  )
+}
+
+function SignupForm() {
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const requestedPlan = (searchParams.get('plan') || '').toLowerCase()
+  const [plan, setPlan] = useState(PLAN_IDS.includes(requestedPlan) ? requestedPlan : '')
   const [formData, setFormData] = useState({
     email: '',
     password: '',
@@ -72,6 +91,10 @@ export default function SignupPage() {
       newErrors.tenantName = 'Company name must be at least 2 characters'
     }
 
+    if (!PLAN_IDS.includes(plan)) {
+      newErrors.plan = 'Choose Starter, Professional, or Enterprise.'
+    }
+
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
   }
@@ -88,21 +111,17 @@ export default function SignupPage() {
 
     try {
       const response = await axios.post(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/auth/signup`,
+        `${API}/api/v1/auth/signup`,
         {
           email: formData.email,
           password: formData.password,
-          tenant_name: formData.tenantName
+          tenant_name: formData.tenantName,
+          plan,
         }
       )
 
-      // Store auth data
-      localStorage.setItem('token', response.data.access_token)
-      localStorage.setItem('tenant_id', response.data.tenant_id)
-      localStorage.setItem('user_email', formData.email)
-
-      // Redirect to dashboard
-      router.push('/dashboard')
+      storeCustomerSession(response.data)
+      router.push(nextWorkspacePath(response.data.tenant))
     } catch (error: any) {
       console.error('Signup error:', error)
       setErrors({
@@ -157,6 +176,30 @@ export default function SignupPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
+            <div>
+              <p className="block text-sm font-medium text-gray-700 mb-2">Plan</p>
+              <div className="grid grid-cols-3 gap-2">
+                {PLAN_IDS.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setPlan(id)}
+                    className={`min-h-11 rounded-lg border px-2 py-2 text-sm font-medium ${
+                      plan === id ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-gray-300 text-gray-700'
+                    }`}
+                  >
+                    {PLAN_NAMES[id]}
+                  </button>
+                ))}
+              </div>
+              {errors.plan && (
+                <p className="mt-1 text-sm text-red-600">{errors.plan}</p>
+              )}
+              <p className="mt-2 text-xs text-gray-500">
+                <Link href="/#pricing" className="text-blue-600 hover:text-blue-700">Compare plans</Link>
+              </p>
+            </div>
+
             {/* Email */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">

@@ -183,3 +183,30 @@ class OpenWAClient:
         except httpx.HTTPError as e:
             logger.error(f"Error getting session status: {str(e)}")
             raise
+
+    async def start_session(self, session_id: str, webhook_url: Optional[str] = None) -> Dict[str, Any]:
+        """Start or initialize an OpenWA session."""
+        url = f"{self.base_url}/{session_id}/start"
+        payload: Dict[str, Any] = {}
+        if webhook_url:
+            payload["webhook"] = webhook_url
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(url, json=payload, headers=self.headers)
+            response.raise_for_status()
+            return response.json()
+
+    async def get_qr_code(self, session_id: str) -> Dict[str, Any]:
+        """Fetch QR code for pairing an OpenWA session."""
+        url = f"{self.base_url}/{session_id}/qr"
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(url, headers=self.headers)
+            response.raise_for_status()
+            return response.json()
+
+    async def logout_session(self, session_id: str) -> Dict[str, Any]:
+        """Disconnect / logout an OpenWA session."""
+        url = f"{self.base_url}/{session_id}/logout"
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(url, headers=self.headers)
+            response.raise_for_status()
+            return response.json()
