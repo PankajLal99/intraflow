@@ -344,6 +344,9 @@ def run_workflow(definition: Dict[str, Any], message: str) -> Dict[str, Any]:
         "reply": "\n".join(replies),
         "replies": replies,
         "trace": trace,
+        "paused": False,
+        "next_node_id": None,
+        "menu_options": [],
     }
 
 
@@ -434,18 +437,25 @@ async def run_workflow_async(
     definition: Dict[str, Any],
     message: str,
     business: Optional[Dict[str, Any]] = None,
+    start_node_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Async graph runner supporting AI/agent steps alongside deterministic nodes."""
+    """Async graph runner supporting AI/agent steps, interactive menus, and wait-for-reply pausing."""
     nodes = definition.get("nodes") or []
     if not nodes:
         raise ValueError("This workflow has no steps.")
     by_id = {node["id"]: node for node in nodes}
     outgoing = _chain(nodes, definition.get("edges") or [])
-    current: Optional[str] = next((node["id"] for node in nodes if node.get("type") == "trigger"), nodes[0]["id"])
+    if start_node_id and start_node_id in by_id:
+        current: Optional[str] = start_node_id
+    else:
+        current = next((node["id"] for node in nodes if node.get("type") == "trigger"), nodes[0]["id"])
     trace: List[Dict[str, Any]] = []
     replies: List[str] = []
     seen = set()
     last_api_data: Any = None
+    next_node_id: Optional[str] = None
+    menu_options: List[str] = []
+    template_dispatch: Optional[Dict[str, Any]] = None
 
     while current and current not in seen and len(trace) < 100:
         seen.add(current)
@@ -458,16 +468,61 @@ async def run_workflow_async(
             "label": data.get("label") or node_type,
         }
         children = outgoing.get(current, [])
-        if node_type == "message":
-            text = data.get("message") or data.get("label") or ""
+        if node_type in {"message", "menu", "template"}:
+            tpl_name = str(data.get("template_name") or "").strip()
+            text = str(data["message"] if "message" in data else (data.get("label") or "")).strip()
+            if tpl_name and not text:
+                try:
+                    from src.api.whatsapp_routes import BUILTIN_TEMPLATES, CUSTOM_TEMPLATES
+                    tpl = CUSTOM_TEMPLATES.get(tpl_name) or next((t for t in BUILTIN_TEMPLATES if t.get("name") == tpl_name), None)
+                    if tpl:
+                        text = next((c.get("text") or "" for c in (tpl.get("components") or []) if c.get("type") == "BODY"), "")
+                except Exception:
+                    pass
+            tpl_params = [str(p) for p in (data.get("template_params") or [])]
+            for idx, val in enumerate(tpl_params):
+                text = text.replace(f"{{{{{idx + 1}}}}}", val)
+            if tpl_name:
+                template_dispatch = {
+                    "name": tpl_name,
+                    "language": str(data.get("template_language") or "en_US"),
+                    "params": tpl_params,
+                }
+                step["template_name"] = tpl_name
+            opts = [str(o).strip() for o in (data.get("options") or []) if str(o).strip()]
+            step["input"] = message
             step["output"] = text
+            if data.get("wait_for_reply") or node_type == "menu":
+                step["thought"] = (
+                    f"Sent interactive menu with {len(opts)} options and paused to wait for customer reply."
+                    if opts
+                    else "Sent message and paused to wait for customer reply."
+                )
+            elif tpl_name:
+                step["thought"] = f"Rendered Meta WhatsApp template '{tpl_name}' and queued for delivery."
+            else:
+                step["thought"] = "Sent static workflow message and continued to next step."
             if text:
                 replies.append(text)
+            if opts:
+                menu_options = opts
+                step["options"] = opts
+            if data.get("wait_for_reply") or node_type == "menu":
+                next_node_id = children[0] if children else None
+                step["waiting_for_reply"] = True
+                step["next_node_id"] = next_node_id
+                trace.append(step)
+                break
             current = children[0] if children else None
         elif node_type == "condition":
             matched, method = await _matches_async(data, message)
+            cond_expr = str(data.get("condition") or data.get("label") or "").strip()
+            step["input"] = message
             step["matched"] = matched
             step["method"] = method
+            step["thought"] = (
+                f"Evaluated '{cond_expr}' using {method} -> {'MATCHED (yes branch)' if matched else 'NOT matched (no branch)'}."
+            )
             step["output"] = "yes" if matched else "no"
             if not children:
                 current = None
@@ -482,14 +537,18 @@ async def run_workflow_async(
             api_url = (api_cfg or {}).get("url") or str(data.get("api_url") or "")
             api_key = (api_cfg or {}).get("api_key") or str(data.get("api_key") or "")
             method = (api_cfg or {}).get("method") or "GET"
+            step["input"] = message
             if api_url:
                 try:
                     last_api_data = await _fetch_external_api(api_url, message, api_key=api_key, method=method)
                     formatted = _format_api_response(last_api_data, message)
+                    step["thought"] = f"Called {method} {api_url} with query '{message[:60]}' and received JSON payload."
                 except Exception as exc:
                     formatted = f"API call failed: {exc}"
+                    step["thought"] = f"Called {method} {api_url} -> error: {exc}"
             else:
                 formatted = "No API selected for this step."
+                step["thought"] = "Skipped API call because no endpoint was configured."
             step["api_id"] = api_id
             step["output"] = formatted
             # If this is the last step (no downstream agent/message), send formatted API response
@@ -497,24 +556,79 @@ async def run_workflow_async(
             if not next_node or next_node.get("type") not in {"agent", "message"}:
                 replies.append(formatted)
             current = children[0] if children else None
+        elif node_type == "mcp_tool":
+            mcp_cfg = dict((business or {}).get("client_mcp") or {})
+            tool_name = str(data.get("tool_name") or "search_products")
+            step["input"] = message
+            step["tool_name"] = tool_name
+            mcp_url = str(mcp_cfg.get("url") or "").strip()
+            secret = str(mcp_cfg.get("secret") or "").strip()
+            if mcp_url and secret:
+                try:
+                    from src.services.client_mcp_service import ClientMCPClient, mint_client_mcp_jwt
+                    args = dict(data.get("arguments") or {})
+                    if tool_name == "search_products" and "search" not in args:
+                        args["search"] = message.strip()[:120] or "a"
+                    jwt_tok = mint_client_mcp_jwt(
+                        secret=secret,
+                        tenant_id=str(mcp_cfg.get("tenant_id") or "default"),
+                        issuer=str(mcp_cfg.get("issuer") or "intraflow"),
+                        audience=str(mcp_cfg.get("audience") or "inventory-manager-mcp"),
+                        subject="workflow-runner",
+                        is_customer=True,
+                        customer_id="public-catalog",
+                        customer_name="WhatsApp Visitor",
+                        store_id=mcp_cfg.get("store_id"),
+                        permissions=list(mcp_cfg.get("default_permissions") or ["products"]),
+                    )
+                    last_api_data = await ClientMCPClient(mcp_url, jwt_tok).call_tool(tool_name, args)
+                    formatted = _format_api_response(last_api_data, message)
+                    step["thought"] = f"Called Client MCP tool '{tool_name}' at {mcp_url}."
+                except Exception as exc:
+                    formatted = f"Client MCP call failed: {exc}"
+                    step["thought"] = f"Client MCP tool '{tool_name}' failed: {exc}"
+            else:
+                formatted = "Client MCP URL/secret not configured yet for this workspace."
+                step["thought"] = "Skipped Client MCP call because client_mcp url/secret is not configured."
+            step["output"] = formatted
+            next_node = by_id.get(children[0]) if children else None
+            if not next_node or next_node.get("type") not in {"agent", "message"}:
+                replies.append(formatted)
+            current = children[0] if children else None
         elif node_type == "action":
             kind = _action_kind(data)
-            if kind in {"ai_reply", "product_search", "order_management", "customer_support"}:
+            step["input"] = message
+            if str(data.get("action") or "").lower() == "notify_master":
+                master = str((business or {}).get("master_whatsapp_number") or "master-number-not-set")
+                text = f"Cart finalized! Master alert queued for {master}."
+                step["thought"] = f"Prepared master WhatsApp alert for {master}."
+                kind = "notify_master"
+            elif kind in {"ai_reply", "product_search", "order_management", "customer_support"}:
                 text = await _run_agent_node(data, message, business=business, api_data=last_api_data)
+                step["thought"] = f"Ran AI action '{kind}'{' with live API context' if last_api_data is not None else ''}."
             else:
                 text = _run_action(data, message)
+                step["thought"] = f"Executed deterministic action '{kind}'."
             step["action"] = kind
             step["output"] = text
             replies.append(text)
             current = children[0] if children else None
         elif node_type == "agent":
+            agent_type = str(data.get("agent_type") or "general")
+            step["input"] = message
             text = await _run_agent_node(data, message, business=business, api_data=last_api_data)
-            step["agent_type"] = str(data.get("agent_type") or "general")
+            step["agent_type"] = agent_type
             step["action"] = "ai_reply"
+            step["thought"] = (
+                f"Agent '{agent_type}' processed customer message"
+                f"{' using fetched API data' if last_api_data is not None else ''} and generated a grounded reply."
+            )
             step["output"] = text
             replies.append(text)
             current = children[0] if children else None
         else:
+            step["input"] = message
+            step["thought"] = "Received inbound WhatsApp message and started workflow."
             step["output"] = "Message received."
             current = children[0] if children else None
         trace.append(step)
@@ -524,6 +638,10 @@ async def run_workflow_async(
         "reply": "\n".join(replies),
         "replies": replies,
         "trace": trace,
+        "paused": bool(next_node_id),
+        "next_node_id": next_node_id,
+        "menu_options": menu_options,
+        "template_dispatch": template_dispatch,
     }
 
 

@@ -89,6 +89,8 @@ async def _persist_whatsapp_turn(
     trace: list | None = None,
     execution_status: str = "completed",
     outbound_messages: list[str] | None = None,
+    from_name: str = "",
+    next_node_id: str | None = None,
 ) -> tuple[str, str | None]:
     """Persist contact, conversation, messages, and optional workflow execution."""
     import uuid
@@ -112,6 +114,7 @@ async def _persist_whatsapp_turn(
             select(User).where(and_(User.tenant_id == tenant_id, User.whatsapp_id == scoped_id))
         )
         contact = contact_res.scalar_one_or_none()
+    clean_name = (from_name or "").strip()
     if contact is None:
         global_existing = (
             await session.execute(select(User).where(User.whatsapp_id == from_number))
@@ -122,10 +125,17 @@ async def _persist_whatsapp_turn(
             tenant_id=tenant_id,
             whatsapp_id=whatsapp_id,
             phone_number=phone,
-            name=phone,
+            name=clean_name or phone,
         )
         session.add(contact)
         await session.flush()
+    elif clean_name and (
+        not contact.name
+        or contact.name == "WhatsApp contact"
+        or contact.name == contact.phone_number
+        or contact.name == contact.whatsapp_id
+    ):
+        contact.name = clean_name
 
     conv_res = await session.execute(
         select(Conversation)
@@ -147,7 +157,13 @@ async def _persist_whatsapp_turn(
             session_id=session_id,
             status=ConversationStatus.ACTIVE,
             message_count=0,
-            extra_metadata={"workflow": workflow_name, "blocked": blocked, "source": "whatsapp"},
+            extra_metadata={
+                "workflow": workflow_name,
+                "blocked": blocked,
+                "source": "whatsapp",
+                "pending_node_id": next_node_id,
+                "pending_workflow_id": str(workflow_id) if (next_node_id and workflow_id) else None,
+            },
         )
         session.add(conversation)
         await session.flush()
@@ -156,6 +172,8 @@ async def _persist_whatsapp_turn(
         if workflow_name:
             meta["workflow"] = workflow_name
         meta["blocked"] = blocked
+        meta["pending_node_id"] = next_node_id
+        meta["pending_workflow_id"] = str(workflow_id) if (next_node_id and workflow_id) else None
         conversation.extra_metadata = meta
 
     session.add(
@@ -222,6 +240,7 @@ async def execute_inbound_message(
     message_id = message_data.get("message_id") or "sim-msg"
     session_id = message_data.get("session_id") or "default"
     from_number = message_data.get("from") or "unknown"
+    from_name = str(message_data.get("from_name") or "").strip()
     body = message_data.get("body", "")
 
     logger.info(f"Processing message {message_id} from {from_number}")
@@ -240,7 +259,12 @@ async def execute_inbound_message(
     workflow = None
     active_workflows: list = []
     business: Dict[str, Any] = {}
+    pending_node_id: str | None = None
+    pending_workflow_id: str | None = None
     async with async_session_maker() as session:
+        from sqlalchemy import select, and_
+        from src.database.models import User, Conversation, ConversationStatus
+
         tenant = await session.get(Tenant, UUID(str(tenant_id)))
         if tenant and tenant.context:
             business = dict(tenant.context)
@@ -254,9 +278,51 @@ async def execute_inbound_message(
             }
             for w in rows
         ]
+        # Check if this conversation is waiting for a reply on a paused workflow node
+        contact_row = (
+            await session.execute(
+                select(User).where(and_(User.tenant_id == UUID(str(tenant_id)), User.whatsapp_id == from_number))
+            )
+        ).scalar_one_or_none()
+        if contact_row is not None:
+            conv_row = (
+                (
+                    await session.execute(
+                        select(Conversation)
+                        .where(
+                            and_(
+                                Conversation.tenant_id == UUID(str(tenant_id)),
+                                Conversation.user_id == contact_row.id,
+                                Conversation.session_id == session_id,
+                                Conversation.status == ConversationStatus.ACTIVE,
+                            )
+                        )
+                        .order_by(Conversation.started_at.desc())
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            if conv_row and conv_row.extra_metadata:
+                pending_node_id = conv_row.extra_metadata.get("pending_node_id")
+                pending_workflow_id = conv_row.extra_metadata.get("pending_workflow_id")
 
-    if active_workflows:
-        workflow = await select_workflow_for_message(active_workflows, body, business=business)
+    import re as _re
+
+    def _is_greeting(text: str) -> bool:
+        cleaned = _re.sub(r"[^a-z\s]", "", (text or "").lower()).strip()
+        return cleaned in {
+            "hi", "hii", "hiii", "hello", "helo", "hey", "heyy", "hola",
+            "namaste", "good morning", "good afternoon", "good evening", "start", "menu",
+        }
+
+    is_greeting_turn = bool(active_workflows and not pending_node_id and _is_greeting(body))
+    if active_workflows and not is_greeting_turn:
+        if pending_node_id and pending_workflow_id:
+            workflow = next((w for w in active_workflows if str(w["id"]) == str(pending_workflow_id)), None)
+        if workflow is None:
+            pending_node_id = None
+            workflow = await select_workflow_for_message(active_workflows, body, business=business)
 
     config = ParentAgentConfig(
         enable_safety_check=True,
@@ -288,9 +354,40 @@ async def execute_inbound_message(
     blocked = False
     reason = supervision_result.reason or ""
     buttons = None
+    menu_options: list[str] = []
+    next_node_id: str | None = None
+    template_dispatch: Dict[str, Any] | None = None
     execution_status = "completed"
 
-    if not supervision_result.allow:
+    if is_greeting_turn:
+        base_greeting = "Hi! 👋 Welcome to IntraFlow. How can I help you today?"
+        menu_options = ["Track Order", "Product & Stock", "Customer Support", "Share Feedback"]
+        numbered = "\n".join(f"{i + 1}. {opt}" for i, opt in enumerate(menu_options))
+        reply = f"{base_greeting}\n\n{numbered}"
+        replies_list = [base_greeting]
+        persisted_replies = [reply]
+        trace = [
+            {
+                "id": "greet_1",
+                "type": "trigger",
+                "label": "Incoming Greeting",
+                "input": body,
+                "thought": "Detected greeting without specific intent; asking how we can help before selecting a workflow.",
+                "output": "Greeting received.",
+            },
+            {
+                "id": "greet_2",
+                "type": "menu",
+                "label": "Ask How to Help",
+                "input": body,
+                "thought": "Sent greeting + available options and waiting for customer intent to select the matching workflow.",
+                "options": menu_options,
+                "waiting_for_reply": True,
+                "output": reply,
+            },
+        ]
+        message_queue_counter.labels(status="success").inc()
+    elif not supervision_result.allow:
         logger.warning(f"Message blocked by Parent Agent: {supervision_result.reason}")
         blocked = True
         execution_status = "blocked"
@@ -299,12 +396,20 @@ async def execute_inbound_message(
             replies_list = [reply]
         message_queue_counter.labels(status="blocked").inc()
     elif workflow:
-        outcome = await run_workflow_async(workflow["definition"], body, business=business)
+        outcome = await run_workflow_async(
+            workflow["definition"],
+            body,
+            business=business,
+            start_node_id=pending_node_id,
+        )
         replies_list = [r for r in (outcome.get("replies") or []) if r]
         reply = outcome.get("reply") or ("Thanks, I have that." if not replies_list else "\n".join(replies_list))
         if not replies_list and reply:
             replies_list = [reply]
         trace = outcome.get("trace") or []
+        next_node_id = outcome.get("next_node_id")
+        menu_options = outcome.get("menu_options") or []
+        template_dispatch = outcome.get("template_dispatch")
         message_queue_counter.labels(status="success").inc()
     else:
         orchestrator = AgentOrchestrator()
@@ -334,11 +439,31 @@ async def execute_inbound_message(
                 for idx, chunk in enumerate(replies_list):
                     if idx > 0:
                         await asyncio.sleep(0.25)
-                    await meta_client.send_text_message(
-                        to=from_number,
-                        text=chunk,
-                        phone_number_id=message_data.get("phone_number_id") or None,
-                    )
+                    if template_dispatch and idx == len(replies_list) - 1:
+                        try:
+                            await meta_client.send_template_message(
+                                to=from_number,
+                                template_name=template_dispatch["name"],
+                                language_code=template_dispatch.get("language") or "en_US",
+                                body_params=template_dispatch.get("params") or None,
+                                phone_number_id=message_data.get("phone_number_id") or None,
+                            )
+                            continue
+                        except Exception as tpl_exc:
+                            logger.info("Meta template send fallback to text: %s", tpl_exc)
+                    if menu_options and idx == len(replies_list) - 1:
+                        await meta_client.send_interactive_menu(
+                            to=from_number,
+                            body_text=chunk,
+                            options=menu_options,
+                            phone_number_id=message_data.get("phone_number_id") or None,
+                        )
+                    else:
+                        await meta_client.send_text_message(
+                            to=from_number,
+                            text=chunk,
+                            phone_number_id=message_data.get("phone_number_id") or None,
+                        )
                 openwa_sent = True
             else:
                 openwa = OpenWAClient()
@@ -379,7 +504,9 @@ async def execute_inbound_message(
                 blocked=blocked,
                 trace=trace,
                 execution_status=execution_status,
-                outbound_messages=replies_list,
+                outbound_messages=persisted_replies if is_greeting_turn else replies_list,
+                from_name=from_name,
+                next_node_id=next_node_id,
             )
 
     logger.info(f"Message {message_id} processed (blocked={blocked}, openwa_sent={openwa_sent})")

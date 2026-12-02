@@ -1,5 +1,6 @@
 """Workspace counts for the analytics page."""
 
+from datetime import datetime, timedelta
 from typing import Dict
 from uuid import UUID
 
@@ -8,8 +9,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.jwt import get_current_user
+from src.config.settings import settings
 from src.database.connection import get_db
-from src.database.models import Conversation, Message, Workflow
+from src.database.models import Conversation, Message, User, WhatsAppSession, Workflow, WorkflowExecution, WorkflowStatus
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -66,4 +68,127 @@ async def workspace_analytics(
             {"name": name, "count": count}
             for name, count in sorted(by_name.items(), key=lambda item: item[1], reverse=True)
         ],
+    }
+
+
+@router.get("/live")
+async def live_telemetry(
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Real-time Grafana-style telemetry for active people, agents, and flow executions."""
+    tenant_id = UUID(current_user["tenant_id"])
+    now = datetime.utcnow()
+    recent_window = now - timedelta(minutes=15)
+
+    people_count = int(
+        (
+            await db.execute(
+                select(func.count(func.distinct(Conversation.user_id))).where(
+                    Conversation.tenant_id == tenant_id
+                )
+            )
+        ).scalar_one()
+    )
+    active_people_recent = int(
+        (
+            await db.execute(
+                select(func.count(func.distinct(Conversation.user_id))).where(
+                    Conversation.tenant_id == tenant_id,
+                    Conversation.started_at >= recent_window,
+                )
+            )
+        ).scalar_one()
+    )
+
+    sessions = list(
+        (
+            await db.execute(
+                select(WhatsAppSession).where(WhatsAppSession.tenant_id == tenant_id)
+            )
+        ).scalars().all()
+    )
+
+    active_workflows = list(
+        (
+            await db.execute(
+                select(Workflow).where(
+                    Workflow.tenant_id == tenant_id,
+                    Workflow.status == WorkflowStatus.ACTIVE,
+                )
+            )
+        ).scalars().all()
+    )
+
+    # Extract all agent nodes defined in active workflows
+    agent_stats: dict[str, dict] = {
+        "parent_agent": {"id": "parent_agent", "name": "Parent Agent Guardrails", "type": "guardrail", "status": "active", "runs": 0, "last_step": "Safety & Scope Check"},
+        "product_search": {"id": "product_search", "name": "Product Search Agent", "type": "product_search", "status": "standby", "runs": 0, "last_step": ""},
+        "order_management": {"id": "order_management", "name": "Order Management Agent", "type": "order_management", "status": "standby", "runs": 0, "last_step": ""},
+        "customer_support": {"id": "customer_support", "name": "Customer Support Agent", "type": "customer_support", "status": "standby", "runs": 0, "last_step": ""},
+        "lead_qualification": {"id": "lead_qualification", "name": "Lead Qualification Agent", "type": "lead_qualification", "status": "standby", "runs": 0, "last_step": ""},
+    }
+    for wf in active_workflows:
+        for node in (wf.definition or {}).get("nodes") or []:
+            if node.get("type") == "agent":
+                atype = str((node.get("data") or {}).get("agent_type") or "general")
+                if atype in agent_stats:
+                    agent_stats[atype]["status"] = "active"
+
+    exec_rows = (
+        await db.execute(
+            select(WorkflowExecution, Workflow.name)
+            .join(Workflow, Workflow.id == WorkflowExecution.workflow_id)
+            .where(WorkflowExecution.tenant_id == tenant_id)
+            .order_by(WorkflowExecution.started_at.desc())
+            .limit(20)
+        )
+    ).all()
+
+    recent_runs = []
+    for ex, wf_name in exec_rows:
+        trace = ex.execution_log or []
+        agent_stats["parent_agent"]["runs"] += 1
+        for step in trace:
+            atype = step.get("agent_type")
+            if atype and atype in agent_stats:
+                agent_stats[atype]["runs"] += 1
+                agent_stats[atype]["status"] = "active"
+                agent_stats[atype]["last_step"] = step.get("label") or ""
+        duration_ms = None
+        if ex.started_at and ex.completed_at:
+            duration_ms = max(1, int((ex.completed_at - ex.started_at).total_seconds() * 1000))
+        recent_runs.append({
+            "id": str(ex.id),
+            "workflow_id": str(ex.workflow_id),
+            "workflow_name": wf_name,
+            "status": ex.status,
+            "from": (ex.context or {}).get("from") or "whatsapp",
+            "message": (ex.context or {}).get("message") or "",
+            "reply": (ex.context or {}).get("reply") or "",
+            "trace": trace,
+            "steps_count": len(trace),
+            "duration_ms": duration_ms,
+            "started_at": f"{ex.started_at.isoformat()}Z" if ex.started_at else None,
+        })
+
+    working_agents = sum(1 for a in agent_stats.values() if a["status"] == "active")
+
+    return {
+        "timestamp": f"{now.isoformat()}Z",
+        "people_messaging": people_count,
+        "active_people_15m": active_people_recent,
+        "working_agents": working_agents,
+        "total_agents": len(agent_stats),
+        "active_workflows": len(active_workflows),
+        "gateways": {
+            "meta_configured": bool(settings.META_WHATSAPP_TOKEN and settings.META_WHATSAPP_PHONE_NUMBER_ID),
+            "openwa_configured": bool(settings.OPENWA_API_KEY),
+            "sessions": [
+                {"session_id": s.session_id, "phone": s.phone_number or "", "status": s.status or "pending"}
+                for s in sessions
+            ],
+        },
+        "agents": list(agent_stats.values()),
+        "recent_runs": recent_runs,
     }

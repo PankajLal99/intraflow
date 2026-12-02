@@ -79,6 +79,8 @@ async def list_conversations(
     current_user: Dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    from datetime import datetime
+
     tenant_id = UUID(current_user["tenant_id"])
     result = await db.execute(
         select(Conversation)
@@ -95,23 +97,71 @@ async def list_conversations(
         )
         messages = list(preview.scalars().all())
         contact = await db.get(User, conversation.user_id)
-        last = messages[-1].content if messages else ""
+        last_msg = messages[-1] if messages else None
+        last = last_msg.content if last_msg else ""
+        last_dt = (last_msg.created_at if last_msg and last_msg.created_at else conversation.started_at)
         search_text = " ".join(message.content for message in messages if message.content)[:4000]
+
+        meta = conversation.extra_metadata or {}
+        read_at_raw = meta.get("read_at")
+        read_dt = None
+        if isinstance(read_at_raw, str) and read_at_raw:
+            try:
+                read_dt = datetime.fromisoformat(read_at_raw.replace("Z", ""))
+            except ValueError:
+                read_dt = None
+        last_outbound_dt = max(
+            (m.created_at for m in messages if m.direction == "outbound" and m.created_at),
+            default=None,
+        )
+        cutoff_dt = max([d for d in (read_dt, last_outbound_dt) if d is not None], default=None)
+        unread_count = sum(
+            1
+            for m in messages
+            if m.direction == "inbound" and (cutoff_dt is None or (m.created_at and m.created_at > cutoff_dt))
+        )
+
+        phone = contact.phone_number if contact else ""
+        display_name = (
+            contact.name
+            if contact and contact.name and contact.name != "WhatsApp contact"
+            else (phone or "WhatsApp contact")
+        )
         rows.append({
             "id": str(conversation.id),
-            "contact": contact.name if contact and contact.name else "WhatsApp contact",
-            "phone": contact.phone_number if contact else "",
+            "contact": display_name,
+            "phone": phone,
             "whatsapp_id": contact.whatsapp_id if contact else "",
             "search_text": search_text,
             "status": conversation.status.value if hasattr(conversation.status, "value") else str(conversation.status),
-            "workflow": (conversation.extra_metadata or {}).get("workflow") or "",
-            "blocked": bool((conversation.extra_metadata or {}).get("blocked")),
-            "tags": (conversation.extra_metadata or {}).get("tags") or [],
+            "workflow": meta.get("workflow") or "",
+            "blocked": bool(meta.get("blocked")),
+            "tags": meta.get("tags") or [],
             "preview": last[:140],
             "message_count": conversation.message_count or len(messages),
-            "started_at": conversation.started_at.isoformat() if conversation.started_at else "",
+            "unread_count": unread_count,
+            "last_message_at": f"{last_dt.isoformat()}Z" if last_dt else "",
+            "started_at": f"{conversation.started_at.isoformat()}Z" if conversation.started_at else "",
         })
+    rows.sort(key=lambda r: r["last_message_at"] or r["started_at"], reverse=True)
     return rows
+
+
+@router.post("/{conversation_id}/read")
+async def mark_conversation_read(
+    conversation_id: str,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from datetime import datetime
+
+    tenant_id = UUID(current_user["tenant_id"])
+    conversation = _owned(await db.get(Conversation, UUID(conversation_id)), tenant_id)
+    meta = dict(conversation.extra_metadata or {})
+    meta["read_at"] = f"{datetime.utcnow().isoformat()}Z"
+    conversation.extra_metadata = meta
+    await db.commit()
+    return {"id": str(conversation.id), "read_at": meta["read_at"]}
 
 
 @router.get("/{conversation_id}")
@@ -135,15 +185,21 @@ async def get_conversation(
             "id": str(message.id),
             "direction": message.direction,
             "content": message.content,
-            "created_at": message.created_at.isoformat() if message.created_at else "",
+            "created_at": f"{message.created_at.isoformat()}Z" if message.created_at else "",
             "attachment": (message.extra_metadata or {}).get("attachment"),
         }
         for message in result.scalars().all()
     ]
+    phone = contact.phone_number if contact else ""
+    display_name = (
+        contact.name
+        if contact and contact.name and contact.name != "WhatsApp contact"
+        else (phone or "WhatsApp contact")
+    )
     return {
         "id": str(conversation.id),
-        "contact": contact.name if contact and contact.name else "WhatsApp contact",
-        "phone": contact.phone_number if contact else "",
+        "contact": display_name,
+        "phone": phone,
         "status": conversation.status.value if hasattr(conversation.status, "value") else str(conversation.status),
         "workflow": (conversation.extra_metadata or {}).get("workflow") or "",
         "blocked": bool((conversation.extra_metadata or {}).get("blocked")),
@@ -275,7 +331,7 @@ async def send_message(
     contact = await db.get(User, conversation.user_id)
     recipient = (contact.whatsapp_id or contact.phone_number or "").split("#")[0] if contact else ""
     text_to_send = caption or (filename and f"Sent {filename}") or ""
-    if recipient and text_to_send and conversation.session_id not in {"workflow-test", "simulator"}:
+    if recipient and (text_to_send or payload) and conversation.session_id not in {"workflow-test", "simulator"}:
         try:
             from src.config.settings import settings
             if settings.META_WHATSAPP_TOKEN and (
@@ -283,11 +339,28 @@ async def send_message(
                 or (conversation.session_id or "").isdigit()
             ):
                 from src.services.meta_whatsapp_client import MetaWhatsAppClient
-                await MetaWhatsAppClient().send_text_message(
-                    to=recipient,
-                    text=text_to_send,
-                    phone_number_id=conversation.session_id,
-                )
+                meta_client = MetaWhatsAppClient()
+                if payload and attachment:
+                    media_id = await meta_client.upload_media(
+                        payload=payload,
+                        filename=filename,
+                        content_type=attachment["content_type"],
+                        phone_number_id=conversation.session_id,
+                    )
+                    await meta_client.send_media_message(
+                        to=recipient,
+                        media_id=media_id,
+                        media_type=attachment["kind"],
+                        filename=filename,
+                        caption=caption,
+                        phone_number_id=conversation.session_id,
+                    )
+                else:
+                    await meta_client.send_text_message(
+                        to=recipient,
+                        text=text_to_send,
+                        phone_number_id=conversation.session_id,
+                    )
                 delivered = True
             else:
                 from src.services.openwa_client import OpenWAClient
@@ -305,7 +378,7 @@ async def send_message(
         "id": str(message.id),
         "direction": message.direction,
         "content": message.content,
-        "created_at": message.created_at.isoformat() if message.created_at else "",
+        "created_at": f"{message.created_at.isoformat()}Z" if message.created_at else "",
         "attachment": attachment,
         "delivered": delivered,
         "delivery_error": delivery_error,

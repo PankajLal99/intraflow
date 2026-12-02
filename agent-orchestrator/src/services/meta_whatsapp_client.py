@@ -151,3 +151,138 @@ class MetaWhatsAppClient:
             response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             return response.json()
+
+    async def upload_media(
+        self,
+        payload: bytes,
+        filename: str,
+        content_type: str,
+        phone_number_id: Optional[str] = None,
+    ) -> str:
+        """Upload an image, PDF, or document to Meta WhatsApp Cloud API and return its media_id."""
+        token = self.access_token
+        pnid = phone_number_id or self.phone_number_id
+        if not token or not pnid:
+            raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID in agent-orchestrator/.env.")
+
+        url = f"https://graph.facebook.com/{self.api_version}/{pnid}/media"
+        headers = {"Authorization": f"Bearer {token}"}
+        files = {"file": (filename or "file", payload, content_type or "application/octet-stream")}
+        data = {"messaging_product": "whatsapp"}
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(url, headers=headers, data=data, files=files)
+            response.raise_for_status()
+            media_id = response.json().get("id")
+            if not media_id:
+                raise RuntimeError("Meta media upload did not return an id.")
+            return str(media_id)
+
+    async def send_media_message(
+        self,
+        to: str,
+        media_id: str,
+        media_type: str = "document",
+        filename: str = "",
+        caption: str = "",
+        phone_number_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Send an uploaded image or document via Meta WhatsApp Cloud API."""
+        token = self.access_token
+        pnid = phone_number_id or self.phone_number_id
+        if not token or not pnid:
+            raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID in agent-orchestrator/.env.")
+
+        kind = "image" if media_type == "image" else "document"
+        media_obj: Dict[str, Any] = {"id": media_id}
+        if caption.strip():
+            media_obj["caption"] = caption.strip()
+        if kind == "document" and filename:
+            media_obj["filename"] = filename
+
+        url = f"https://graph.facebook.com/{self.api_version}/{pnid}/messages"
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to.replace("@c.us", ""),
+            "type": kind,
+            kind: media_obj,
+        }
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            result = response.json()
+            logger.info("Meta Cloud API %s sent to %s", kind, to)
+            return result
+
+    async def send_interactive_menu(
+        self,
+        to: str,
+        body_text: str,
+        options: list[str],
+        button_label: str = "View options",
+        phone_number_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Send WhatsApp interactive reply buttons (<=3) or list message (>3) via Meta Cloud API."""
+        token = self.access_token
+        pnid = phone_number_id or self.phone_number_id
+        if not token or not pnid:
+            raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID in agent-orchestrator/.env.")
+
+        cleaned = [str(opt).strip() for opt in options if str(opt).strip()][:10]
+        if not cleaned:
+            return await self.send_text_message(to=to, text=body_text, phone_number_id=pnid)
+
+        if len(cleaned) <= 3:
+            interactive: Dict[str, Any] = {
+                "type": "button",
+                "body": {"text": body_text},
+                "action": {
+                    "buttons": [
+                        {
+                            "type": "reply",
+                            "reply": {"id": f"opt_{idx + 1}", "title": opt[:20]},
+                        }
+                        for idx, opt in enumerate(cleaned)
+                    ]
+                },
+            }
+        else:
+            interactive = {
+                "type": "list",
+                "body": {"text": body_text},
+                "action": {
+                    "button": button_label[:20],
+                    "sections": [
+                        {
+                            "title": "Available Options",
+                            "rows": [
+                                {"id": f"opt_{idx + 1}", "title": opt[:24]}
+                                for idx, opt in enumerate(cleaned)
+                            ],
+                        }
+                    ],
+                },
+            }
+
+        url = f"https://graph.facebook.com/{self.api_version}/{pnid}/messages"
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to.replace("@c.us", ""),
+            "type": "interactive",
+            "interactive": interactive,
+        }
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            result = response.json()
+            logger.info("Meta interactive menu sent to %s", to)
+            return result

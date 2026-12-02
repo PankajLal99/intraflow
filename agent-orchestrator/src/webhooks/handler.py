@@ -176,18 +176,37 @@ async def handle_meta_webhook(request: Request):
             value = change.get("value") or {}
             metadata = value.get("metadata") or {}
             phone_number_id = metadata.get("phone_number_id") or ""
+            contact_names: Dict[str, str] = {}
+            for contact in value.get("contacts") or []:
+                wa_id = str(contact.get("wa_id") or "").strip()
+                profile_name = str((contact.get("profile") or {}).get("name") or "").strip()
+                if wa_id and profile_name:
+                    contact_names[wa_id] = profile_name
+
             for msg in value.get("messages") or []:
-                if msg.get("type") == "text":
+                msg_type = msg.get("type")
+                body = ""
+                if msg_type == "text":
                     body = (msg.get("text") or {}).get("body") or ""
+                elif msg_type == "interactive":
+                    interactive = msg.get("interactive") or {}
+                    reply_obj = interactive.get("button_reply") or interactive.get("list_reply") or {}
+                    body = reply_obj.get("title") or reply_obj.get("id") or ""
+                elif msg_type == "button":
+                    body = (msg.get("button") or {}).get("text") or ""
+
+                if body:
+                    sender = msg.get("from") or ""
                     await queue_message({
                         "provider": "meta",
                         "phone_number_id": phone_number_id,
                         "message_id": msg.get("id") or "",
                         "session_id": phone_number_id or "meta-cloud",
-                        "from": msg.get("from") or "",
+                        "from": sender,
+                        "from_name": contact_names.get(sender, ""),
                         "to": metadata.get("display_phone_number") or phone_number_id,
                         "body": body,
-                        "type": "text",
+                        "type": msg_type or "text",
                         "timestamp": int(msg.get("timestamp") or 0),
                     })
                     webhook_counter.labels(event_type="meta_message", status="queued").inc()

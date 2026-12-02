@@ -44,6 +44,7 @@ export default function TemplatesPage() {
   const [bodyText, setBodyText] = useState('Hi {{1}}, {{2}} is currently {{3}}.')
   const [footerText, setFooterText] = useState('Reply anytime for help.')
   const [submitting, setSubmitting] = useState(false)
+  const [autoBusy, setAutoBusy] = useState(false)
 
   const headers = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` })
 
@@ -102,6 +103,24 @@ export default function TemplatesPage() {
     }
   }
 
+  const autoCreateFromUseCase = async () => {
+    setAutoBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await axios.post(`${API}/api/v1/whatsapp/templates/auto-from-usecase`, {}, { headers: headers() })
+      setNotice(
+        `Auto-created ${res.data.count} templates for your use case` +
+          (res.data.meta_submitted > 0 ? ` (${res.data.meta_submitted} submitted to Meta WABA).` : ' (saved locally for preview & workflows).')
+      )
+      await loadTemplates()
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Auto-create failed.')
+    } finally {
+      setAutoBusy(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -111,13 +130,24 @@ export default function TemplatesPage() {
             Register WhatsApp templates with Meta, track approval status, and preview how they look to customers.
           </p>
         </div>
-        <button
-          onClick={loadTemplates}
-          className="inline-flex items-center justify-center min-h-10 px-4 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 self-start sm:self-auto"
-        >
-          <RefreshCw className="h-4 w-4 mr-2" />
-          Sync from Meta {source === 'meta' ? '(Connected)' : ''}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={autoCreateFromUseCase}
+            disabled={autoBusy}
+            className="inline-flex items-center justify-center min-h-10 px-4 rounded-lg bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+          >
+            <Sparkles className="h-4 w-4 mr-2" />
+            {autoBusy ? 'Generating…' : 'Auto-Create from Use Case'}
+          </button>
+          <button
+            onClick={loadTemplates}
+            className="inline-flex items-center justify-center min-h-10 px-4 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-4 w-4 mr-2" />
+            Sync from Meta {source === 'meta' ? '(Connected)' : ''}
+          </button>
+        </div>
       </div>
 
       {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}

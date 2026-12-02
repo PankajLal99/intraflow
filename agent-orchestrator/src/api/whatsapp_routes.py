@@ -485,6 +485,95 @@ async def create_whatsapp_template(
     return {"template": template_obj, "meta_submitted": meta_submitted, "note": meta_note}
 
 
+@router.post("/templates/auto-from-usecase", status_code=status.HTTP_201_CREATED)
+async def auto_create_templates_from_usecase(
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Auto-create and register WhatsApp templates tailored to this workspace's use case."""
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    tenant_id = UUID(current_user["tenant_id"])
+    tenant = await db.get(Tenant, tenant_id)
+    ctx = dict(tenant.context or {}) if tenant else {}
+    biz_name = (tenant.name if tenant else "IntraFlow") or "IntraFlow"
+    use_case = str(ctx.get("use_case") or ctx.get("business_description") or "Customer support, orders, and product catalog")
+    prefix = _normalize_template_name(biz_name)[:16]
+
+    specs = [
+        {
+            "name": f"{prefix}_welcome_menu",
+            "category": "UTILITY",
+            "header": f"Welcome to {biz_name}",
+            "body": f"Hi {{{{1}}}}, welcome to {biz_name}! How can we help with {use_case[:60]} today?",
+            "footer": "Reply with an option or your question.",
+        },
+        {
+            "name": f"{prefix}_order_update",
+            "category": "UTILITY",
+            "header": "Order Status Update",
+            "body": "Hi {{1}}, your order {{2}} is currently {{3}}. Reply anytime if you need help.",
+            "footer": biz_name,
+        },
+        {
+            "name": f"{prefix}_catalog_quote",
+            "category": "MARKETING",
+            "header": "Product & Stock Details",
+            "body": "Hi {{1}}, {{2}} is available at {{3}}. Reply RESERVE to hold your item.",
+            "footer": f"Powered by {biz_name}",
+        },
+        {
+            "name": f"{prefix}_support_handoff",
+            "category": "UTILITY",
+            "header": "Support Ticket Opened",
+            "body": "Hi {{1}}, our specialist has received your request ({{2}}) and will reply shortly.",
+            "footer": biz_name,
+        },
+    ]
+
+    created: List[Dict[str, Any]] = []
+    meta_submitted_count = 0
+    meta_client = MetaWhatsAppClient()
+
+    for spec in specs:
+        components: List[Dict[str, Any]] = [
+            {"type": "HEADER", "format": "TEXT", "text": spec["header"]},
+            {"type": "BODY", "text": spec["body"]},
+            {"type": "FOOTER", "text": spec["footer"]},
+        ]
+        tpl_status = "LOCAL_DRAFT"
+        try:
+            resp = await meta_client.create_template(
+                name=spec["name"],
+                body_text=spec["body"],
+                category=spec["category"],
+                language="en_US",
+                header_text=spec["header"],
+                footer_text=spec["footer"],
+            )
+            tpl_status = str(resp.get("status") or "PENDING")
+            meta_submitted_count += 1
+        except Exception as exc:
+            logger.info("Auto-template Meta submit skipped for %s: %s", spec["name"], exc)
+
+        obj = {
+            "name": spec["name"],
+            "language": "en_US",
+            "category": spec["category"],
+            "status": tpl_status,
+            "components": components,
+        }
+        CUSTOM_TEMPLATES[spec["name"]] = obj
+        created.append(obj)
+
+    return {
+        "count": len(created),
+        "meta_submitted": meta_submitted_count,
+        "use_case": use_case,
+        "templates": created,
+    }
+
+
 @router.get("/datasource-questions")
 async def get_datasource_questions(
     current_user: Dict = Depends(get_current_user),
