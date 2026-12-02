@@ -75,6 +75,85 @@ async def queue_message(message: Dict[str, Any]) -> bool:
         return False
 
 
+def _auto_tag_conversation(
+    existing_tags: list[str] | None,
+    inbound_body: str,
+    outbound_body: str,
+    session_state: Dict[str, Any] | None = None,
+    trace: list | None = None,
+) -> list[str]:
+    """Accumulate multi-tag labels (Lead, Potential Buyer, category, brand) onto a conversation."""
+    import re
+    from src.workflow.runner import _detect_part_category
+
+    tags = [str(t).strip() for t in (existing_tags or []) if str(t).strip()]
+    seen = {t.lower() for t in tags}
+
+    def _add(tag: str) -> None:
+        clean = tag.strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            tags.append(clean)
+
+    q = (inbound_body or "").lower()
+    r = (outbound_body or "").lower()
+    combined = f"{q} {r}"
+    state = session_state or {}
+    cart_items = list(state.get("cart_items") or [])
+    trace_actions = {str(s.get("action") or "").lower() for s in (trace or []) if isinstance(s, dict)}
+    trace_tools = {str(s.get("tool_name") or "").lower() for s in (trace or []) if isinstance(s, dict)}
+
+    # 1. Funnel / intent tags
+    if (
+        "search_products" in trace_tools
+        or re.search(r"\b(display|folder|screen|pcb|frame|battery|ringer|charging|flex|machine|oca|separator|microscope|smd|price|stock|available|parts?)\b", q)
+    ):
+        _add("Lead")
+
+    if (
+        cart_items
+        or "cart_add" in trace_actions
+        or re.search(r"\b(add\s+to\s+cart|build\s*/?\s*view\s*cart|price|quote|bulk|order|buy|purchase|how\s+much|cost)\b", q)
+        or re.search(r"\b\d+\s*(pcs?|pieces?|qty|units?)\b", q)
+    ):
+        _add("Lead")
+        _add("Potential Buyer")
+
+    if "cart_submit" in trace_actions or "order confirmed" in r:
+        _add("Confirmed Order")
+
+    if re.search(r"\b(address|location|locate|map|directions?|nadra|chaitanya|ghora\s*nakkas|shop\s+address|call|contact)\b", q):
+        _add("Shop Visit / Contact")
+
+    if "handoff" in trace_actions or re.search(r"\b(broken|damaged|defective|refund|return|replace|warranty|complaint)\b", q):
+        _add("Support / Warranty")
+
+    # 2. Category-wise tags
+    part_cat = _detect_part_category(inbound_body)
+    if part_cat:
+        _add(part_cat)
+    if re.search(r"\b(machine|oca|separator|microscope|smd|rework|soldering|blower|repair\s+machines?)\b", q):
+        _add("Repair Machines")
+
+    # 3. Brand tags
+    brand_patterns = [
+        ("Apple iPhone", r"\b(apple|iphone)\b"),
+        ("Samsung", r"\bsamsung\b"),
+        ("Xiaomi / Redmi", r"\b(xiaomi|redmi|mi)\b"),
+        ("Vivo", r"\bvivo\b"),
+        ("Oppo", r"\boppo\b"),
+        ("Realme", r"\brealme\b"),
+        ("OnePlus", r"\boneplus\b"),
+        ("Motorola", r"\b(moto|motorola)\b"),
+        ("Poco", r"\bpoco\b"),
+    ]
+    for label, pat in brand_patterns:
+        if re.search(pat, combined):
+            _add(label)
+
+    return tags
+
+
 async def _persist_whatsapp_turn(
     session,
     tenant_id,
@@ -91,6 +170,10 @@ async def _persist_whatsapp_turn(
     outbound_messages: list[str] | None = None,
     from_name: str = "",
     next_node_id: str | None = None,
+    cta_buttons: list[dict] | None = None,
+    menu_options: list[str] | None = None,
+    pending_query: str | None = None,
+    session_state: Dict[str, Any] | None = None,
 ) -> tuple[str, str | None]:
     """Persist contact, conversation, messages, and optional workflow execution."""
     import uuid
@@ -151,6 +234,7 @@ async def _persist_whatsapp_turn(
     )
     conversation = conv_res.scalars().first()
     if conversation is None:
+        auto_tags = _auto_tag_conversation([], inbound_body, outbound_body, session_state=session_state, trace=trace)
         conversation = Conversation(
             tenant_id=tenant_id,
             user_id=contact.id,
@@ -161,8 +245,11 @@ async def _persist_whatsapp_turn(
                 "workflow": workflow_name,
                 "blocked": blocked,
                 "source": "whatsapp",
+                "tags": auto_tags,
                 "pending_node_id": next_node_id,
                 "pending_workflow_id": str(workflow_id) if (next_node_id and workflow_id) else None,
+                "pending_query": pending_query if next_node_id else None,
+                **({"cart_items": session_state.get("cart_items", []), "last_products": session_state.get("last_products", []), "last_query": session_state.get("last_query", "")} if session_state else {}),
             },
         )
         session.add(conversation)
@@ -172,8 +259,20 @@ async def _persist_whatsapp_turn(
         if workflow_name:
             meta["workflow"] = workflow_name
         meta["blocked"] = blocked
+        meta["tags"] = _auto_tag_conversation(
+            meta.get("tags") or [],
+            inbound_body,
+            outbound_body,
+            session_state=session_state,
+            trace=trace,
+        )
         meta["pending_node_id"] = next_node_id
         meta["pending_workflow_id"] = str(workflow_id) if (next_node_id and workflow_id) else None
+        meta["pending_query"] = pending_query if next_node_id else None
+        if session_state is not None:
+            meta["cart_items"] = session_state.get("cart_items", [])
+            meta["last_products"] = session_state.get("last_products", [])
+            meta["last_query"] = session_state.get("last_query", "")
         conversation.extra_metadata = meta
 
     session.add(
@@ -188,7 +287,13 @@ async def _persist_whatsapp_turn(
     conversation.message_count = (conversation.message_count or 0) + 1
 
     to_store = [m for m in (outbound_messages or []) if m] or ([outbound_body] if outbound_body else [])
-    for msg_text in to_store:
+    for idx, msg_text in enumerate(to_store):
+        extra: Dict[str, Any] = {}
+        if idx == len(to_store) - 1:
+            if cta_buttons:
+                extra = {"buttons": cta_buttons}
+            elif menu_options:
+                extra = {"buttons": [{"label": opt, "type": "reply"} for opt in menu_options]}
         session.add(
             Message(
                 tenant_id=tenant_id,
@@ -196,6 +301,7 @@ async def _persist_whatsapp_turn(
                 message_id=f"out-{uuid.uuid4()}",
                 direction="outbound",
                 content=msg_text,
+                extra_metadata=extra,
             )
         )
         conversation.message_count = (conversation.message_count or 0) + 1
@@ -261,6 +367,8 @@ async def execute_inbound_message(
     business: Dict[str, Any] = {}
     pending_node_id: str | None = None
     pending_workflow_id: str | None = None
+    prev_pending_query: str | None = None
+    prev_session_state: Dict[str, Any] = {}
     async with async_session_maker() as session:
         from sqlalchemy import select, and_
         from src.database.models import User, Conversation, ConversationStatus
@@ -284,6 +392,13 @@ async def execute_inbound_message(
                 select(User).where(and_(User.tenant_id == UUID(str(tenant_id)), User.whatsapp_id == from_number))
             )
         ).scalar_one_or_none()
+        if contact_row is None:
+            scoped_id = f"{from_number}#{str(tenant_id)[:8]}"
+            contact_row = (
+                await session.execute(
+                    select(User).where(and_(User.tenant_id == UUID(str(tenant_id)), User.whatsapp_id == scoped_id))
+                )
+            ).scalar_one_or_none()
         if contact_row is not None:
             conv_row = (
                 (
@@ -306,6 +421,12 @@ async def execute_inbound_message(
             if conv_row and conv_row.extra_metadata:
                 pending_node_id = conv_row.extra_metadata.get("pending_node_id")
                 pending_workflow_id = conv_row.extra_metadata.get("pending_workflow_id")
+                prev_pending_query = conv_row.extra_metadata.get("pending_query")
+                prev_session_state = {
+                    "cart_items": list(conv_row.extra_metadata.get("cart_items") or []),
+                    "last_products": list(conv_row.extra_metadata.get("last_products") or []),
+                    "last_query": str(conv_row.extra_metadata.get("last_query") or ""),
+                }
 
     import re as _re
 
@@ -313,10 +434,15 @@ async def execute_inbound_message(
         cleaned = _re.sub(r"[^a-z\s]", "", (text or "").lower()).strip()
         return cleaned in {
             "hi", "hii", "hiii", "hello", "helo", "hey", "heyy", "hola",
-            "namaste", "good morning", "good afternoon", "good evening", "start", "menu",
+            "namaste", "good morning", "good afternoon", "good evening",
+            "start", "menu", "main menu", "restart",
         }
 
-    is_greeting_turn = bool(active_workflows and not pending_node_id and _is_greeting(body))
+    is_greeting_turn = bool(active_workflows and _is_greeting(body))
+    if is_greeting_turn:
+        pending_node_id = None
+        pending_workflow_id = None
+        prev_pending_query = None
     if active_workflows and not is_greeting_turn:
         if pending_node_id and pending_workflow_id:
             workflow = next((w for w in active_workflows if str(w["id"]) == str(pending_workflow_id)), None)
@@ -357,11 +483,19 @@ async def execute_inbound_message(
     menu_options: list[str] = []
     next_node_id: str | None = None
     template_dispatch: Dict[str, Any] | None = None
+    cta_buttons: list[Dict[str, str]] = []
+    next_pending_query: str | None = None
+    next_session_state: Dict[str, Any] | None = None
     execution_status = "completed"
 
     if is_greeting_turn:
-        base_greeting = "Hi! 👋 Welcome to IntraFlow. How can I help you today?"
-        menu_options = ["Track Order", "Product & Stock", "Customer Support", "Share Feedback"]
+        biz_name = (tenant.name if tenant else None) or str(business.get("shop_name") or "IntraFlow")
+        if business.get("use_case") == "mobile_parts_and_repair_machines":
+            base_greeting = f"Hi! 👋 Welcome to {biz_name} (Mobile Displays, Parts & Repair Machines). How can I help you today?"
+            menu_options = ["Mobile Displays & Parts", "Repair Machines", "Shop Address & Call", "Build / View Cart"]
+        else:
+            base_greeting = f"Hi! 👋 Welcome to {biz_name}. How can I help you today?"
+            menu_options = list(business.get("greeting_options") or ["Track Order", "Product & Stock", "Customer Support", "Share Feedback"])[:10]
         numbered = "\n".join(f"{i + 1}. {opt}" for i, opt in enumerate(menu_options))
         reply = f"{base_greeting}\n\n{numbered}"
         replies_list = [base_greeting]
@@ -396,11 +530,13 @@ async def execute_inbound_message(
             replies_list = [reply]
         message_queue_counter.labels(status="blocked").inc()
     elif workflow:
+        effective_msg = f"{prev_pending_query} {body}".strip() if (pending_node_id and prev_pending_query) else body
         outcome = await run_workflow_async(
             workflow["definition"],
-            body,
+            effective_msg,
             business=business,
             start_node_id=pending_node_id,
+            session_state=prev_session_state,
         )
         replies_list = [r for r in (outcome.get("replies") or []) if r]
         reply = outcome.get("reply") or ("Thanks, I have that." if not replies_list else "\n".join(replies_list))
@@ -410,6 +546,9 @@ async def execute_inbound_message(
         next_node_id = outcome.get("next_node_id")
         menu_options = outcome.get("menu_options") or []
         template_dispatch = outcome.get("template_dispatch")
+        cta_buttons = outcome.get("cta_buttons") or []
+        next_pending_query = outcome.get("pending_query")
+        next_session_state = outcome.get("session_state")
         message_queue_counter.labels(status="success").inc()
     else:
         orchestrator = AgentOrchestrator()
@@ -437,6 +576,7 @@ async def execute_inbound_message(
 
                 meta_client = MetaWhatsAppClient()
                 for idx, chunk in enumerate(replies_list):
+                    chunk = _re.sub(r"\*\*(.+?)\*\*", r"*\1*", chunk)
                     if idx > 0:
                         await asyncio.sleep(0.25)
                     if template_dispatch and idx == len(replies_list) - 1:
@@ -450,7 +590,22 @@ async def execute_inbound_message(
                             )
                             continue
                         except Exception as tpl_exc:
-                            logger.info("Meta template send fallback to text: %s", tpl_exc)
+                            logger.info("Meta template send fallback to interactive/text: %s", tpl_exc)
+                    if cta_buttons and idx == len(replies_list) - 1:
+                        map_btn = next((b for b in cta_buttons if b.get("type") == "url"), None)
+                        phone_btn = next((b for b in cta_buttons if b.get("type") == "phone"), None)
+                        if map_btn:
+                            body_with_call = chunk
+                            if phone_btn and phone_btn.get("url"):
+                                body_with_call = f"{chunk}\n📞 Call Me: {phone_btn['url'].replace('tel:', '')}"
+                            await meta_client.send_cta_url_message(
+                                to=from_number,
+                                body_text=body_with_call,
+                                cta_label="Locate Me",
+                                cta_url=map_btn["url"],
+                                phone_number_id=message_data.get("phone_number_id") or None,
+                            )
+                            continue
                     if menu_options and idx == len(replies_list) - 1:
                         await meta_client.send_interactive_menu(
                             to=from_number,
@@ -507,6 +662,10 @@ async def execute_inbound_message(
                 outbound_messages=persisted_replies if is_greeting_turn else replies_list,
                 from_name=from_name,
                 next_node_id=next_node_id,
+                cta_buttons=cta_buttons,
+                menu_options=menu_options,
+                pending_query=next_pending_query,
+                session_state=next_session_state,
             )
 
     logger.info(f"Message {message_id} processed (blocked={blocked}, openwa_sent={openwa_sent})")
@@ -561,3 +720,142 @@ async def start_worker():
         except Exception as e:
             logger.error(f"Worker error: {str(e)}", exc_info=True)
             await asyncio.sleep(1)
+
+
+async def send_expiring_conversation_reminders(
+    min_age_hours: float = 20.0,
+    max_age_hours: float = 23.5,
+    dry_run: bool = False,
+    tenant_id: str | None = None,
+) -> Dict[str, Any]:
+    """Send a polite end-of-day / pre-expiry check-in to active WhatsApp conversations nearing 24h expiry."""
+    import uuid
+    from uuid import UUID
+    from datetime import datetime, timedelta
+    from sqlalchemy import select, and_, func
+    from src.database.connection import async_session_maker
+    from src.database.models import Conversation, ConversationStatus, Message, Tenant, User
+
+    now = datetime.utcnow()
+    window_start = now - timedelta(hours=max_age_hours)
+    window_end = now - timedelta(hours=min_age_hours)
+    sent_items: list[Dict[str, Any]] = []
+
+    async with async_session_maker() as session:
+        last_in_sq = (
+            select(
+                Message.conversation_id.label("conv_id"),
+                func.max(Message.created_at).label("last_inbound_at"),
+            )
+            .where(Message.direction == "inbound")
+            .group_by(Message.conversation_id)
+            .subquery()
+        )
+        stmt = (
+            select(Conversation, User, Tenant, last_in_sq.c.last_inbound_at)
+            .join(User, User.id == Conversation.user_id)
+            .join(Tenant, Tenant.id == Conversation.tenant_id)
+            .join(last_in_sq, last_in_sq.c.conv_id == Conversation.id)
+            .where(
+                and_(
+                    Conversation.status == ConversationStatus.ACTIVE,
+                    last_in_sq.c.last_inbound_at >= window_start,
+                    last_in_sq.c.last_inbound_at <= window_end,
+                )
+            )
+        )
+        if tenant_id:
+            stmt = stmt.where(Conversation.tenant_id == UUID(str(tenant_id)))
+
+        rows = (await session.execute(stmt)).all()
+        for conv, contact, tenant, last_inbound_at in rows:
+            meta = dict(conv.extra_metadata or {})
+            prev_rem = meta.get("expiry_reminder_sent_at")
+            if prev_rem:
+                try:
+                    if datetime.fromisoformat(str(prev_rem)) >= last_inbound_at:
+                        continue
+                except Exception:
+                    pass
+
+            phone = str(contact.phone_number or contact.whatsapp_id or "").split("#")[0].split("@")[0].strip()
+            if not phone or phone == "unknown":
+                continue
+
+            biz = dict(tenant.context or {})
+            shop_name = str(biz.get("shop_name") or tenant.name or "our team")
+            cart_items = list(meta.get("cart_items") or [])
+            if cart_items:
+                total_pcs = sum(int(c.get("quantity") or 0) for c in cart_items)
+                text = (
+                    f"Hi! Your cart still has {total_pcs} item(s) waiting. "
+                    f"Do you need anything more, or would you like to confirm your order before today's session closes? "
+                    f"Thank you for contacting {shop_name}!"
+                )
+                opts = ["Confirm Order", "View Cart", "Main Menu"]
+            else:
+                text = (
+                    f"Hi! Just checking in before today's session closes — do you need anything more? "
+                    f"Feel free to reply anytime. Thank you for contacting {shop_name}!"
+                )
+                opts = ["Mobile Displays & Parts", "Repair Machines", "Shop Address & Call"]
+
+            sent_ok = False
+            if not dry_run:
+                pnid = str(biz.get("meta_phone_number_id") or "").strip() or None
+                try:
+                    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+                    await MetaWhatsAppClient().send_interactive_menu(
+                        to=phone,
+                        body_text=text,
+                        options=opts,
+                        phone_number_id=pnid,
+                    )
+                    sent_ok = True
+                except Exception as exc:
+                    logger.warning("Expiry reminder Meta send failed for %s: %s", phone, exc)
+
+                session.add(
+                    Message(
+                        tenant_id=tenant.id,
+                        conversation_id=conv.id,
+                        message_id=f"exp-{uuid.uuid4()}",
+                        direction="outbound",
+                        content=text,
+                        extra_metadata={"buttons": [{"label": o, "type": "reply"} for o in opts], "expiry_reminder": True},
+                    )
+                )
+                meta["expiry_reminder_sent_at"] = now.isoformat()
+                conv.extra_metadata = meta
+
+            sent_items.append({
+                "conversation_id": str(conv.id),
+                "phone": phone,
+                "tenant_slug": tenant.slug,
+                "last_inbound_at": last_inbound_at.isoformat(),
+                "sent": sent_ok if not dry_run else False,
+                "dry_run": dry_run,
+                "message": text,
+            })
+
+        if not dry_run and sent_items:
+            await session.commit()
+
+    return {"checked": len(sent_items), "reminders": sent_items}
+
+
+async def start_expiry_reminder_worker(interval_seconds: int = 1800):
+    """Periodically check for active conversations nearing WhatsApp's 24h expiry window."""
+    logger.info("Starting expiring-conversation reminder worker (interval=%ss)", interval_seconds)
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            res = await send_expiring_conversation_reminders()
+            if res.get("checked"):
+                logger.info("Sent %d expiring-conversation reminder(s)", res["checked"])
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Expiry reminder worker error: %s", exc)
+            await asyncio.sleep(60)

@@ -152,6 +152,52 @@ class MetaWhatsAppClient:
             response.raise_for_status()
             return response.json()
 
+    async def send_cta_url_message(
+        self,
+        to: str,
+        body_text: str,
+        cta_label: str,
+        cta_url: str,
+        header_text: str = "",
+        footer_text: str = "",
+        phone_number_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Send a WhatsApp interactive CTA URL message (e.g. Locate Me button)."""
+        token = self.access_token
+        pnid = phone_number_id or self.phone_number_id
+        if not token or not pnid:
+            raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID in agent-orchestrator/.env.")
+
+        interactive: Dict[str, Any] = {
+            "type": "cta_url",
+            "body": {"text": body_text[:1024]},
+            "action": {
+                "name": "cta_url",
+                "parameters": {
+                    "display_text": cta_label[:20],
+                    "url": cta_url,
+                },
+            },
+        }
+        if header_text.strip():
+            interactive["header"] = {"type": "text", "text": header_text[:60]}
+        if footer_text.strip():
+            interactive["footer"] = {"text": footer_text[:60]}
+
+        url = f"https://graph.facebook.com/{self.api_version}/{pnid}/messages"
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to.replace("@c.us", ""),
+            "type": "interactive",
+            "interactive": interactive,
+        }
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            return response.json()
+
     async def upload_media(
         self,
         payload: bytes,
@@ -286,3 +332,148 @@ class MetaWhatsAppClient:
             result = response.json()
             logger.info("Meta interactive menu sent to %s", to)
             return result
+
+    async def list_flows(self, waba_id: Optional[str] = None) -> list[Dict[str, Any]]:
+        """List WhatsApp Flows configured in Meta WABA."""
+        token = self.access_token
+        account_id = waba_id or settings.META_WABA_ID
+        if not token or not account_id:
+            return []
+        url = f"https://graph.facebook.com/{self.api_version}/{account_id}/flows"
+        headers = {"Authorization": f"Bearer {token}"}
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.get(url, headers=headers)
+            response.raise_for_status()
+            return response.json().get("data") or []
+
+    async def create_flow(
+        self,
+        name: str,
+        categories: Optional[list[str]] = None,
+        flow_json: Optional[Dict[str, Any]] = None,
+        waba_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Create a WhatsApp Flow in Meta WABA and optionally upload its flow.json asset."""
+        import json as _json
+
+        token = self.access_token
+        account_id = waba_id or settings.META_WABA_ID
+        if not token or not account_id:
+            raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WABA_ID in agent-orchestrator/.env.")
+
+        url = f"https://graph.facebook.com/{self.api_version}/{account_id}/flows"
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        payload = {
+            "name": name,
+            "categories": categories or ["OTHER"],
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            created = resp.json()
+            flow_id = created.get("id")
+            if flow_id and flow_json:
+                asset_url = f"https://graph.facebook.com/{self.api_version}/{flow_id}/assets"
+                files = {"file": ("flow.json", _json.dumps(flow_json).encode("utf-8"), "application/json")}
+                data = {"name": "flow.json", "asset_type": "FLOW_JSON"}
+                asset_resp = await client.post(
+                    asset_url,
+                    headers={"Authorization": f"Bearer {token}"},
+                    data=data,
+                    files=files,
+                )
+                asset_resp.raise_for_status()
+                created["asset_upload"] = asset_resp.json()
+            return created
+
+    async def send_flow_message(
+        self,
+        to: str,
+        flow_id: str,
+        body_text: str,
+        header_text: str = "Quick Form",
+        cta_text: str = "Open",
+        screen: str = "WELCOME",
+        flow_token: str = "intraflow-flow",
+        phone_number_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Send an interactive WhatsApp Flow message via Meta Cloud API."""
+        token = self.access_token
+        pnid = phone_number_id or self.phone_number_id
+        if not token or not pnid:
+            raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID in agent-orchestrator/.env.")
+
+        url = f"https://graph.facebook.com/{self.api_version}/{pnid}/messages"
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to.replace("@c.us", ""),
+            "type": "interactive",
+            "interactive": {
+                "type": "flow",
+                "header": {"type": "text", "text": header_text[:60]},
+                "body": {"text": body_text[:1024]},
+                "action": {
+                    "name": "flow",
+                    "parameters": {
+                        "flow_message_version": "3",
+                        "flow_token": flow_token,
+                        "flow_id": flow_id,
+                        "flow_cta": cta_text[:20],
+                        "flow_action": "navigate",
+                        "flow_action_payload": {"screen": screen},
+                    },
+                },
+            },
+        }
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            return response.json()
+
+    async def send_cta_url_message(
+        self,
+        to: str,
+        body_text: str,
+        cta_label: str,
+        cta_url: str,
+        header_text: str = "",
+        footer_text: str = "",
+        phone_number_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Send a WhatsApp interactive CTA URL message (e.g. Locate Me button)."""
+        token = self.access_token
+        pnid = phone_number_id or self.phone_number_id
+        if not token or not pnid:
+            raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID in agent-orchestrator/.env.")
+
+        interactive: Dict[str, Any] = {
+            "type": "cta_url",
+            "body": {"text": body_text[:1024]},
+            "action": {
+                "name": "cta_url",
+                "parameters": {
+                    "display_text": cta_label[:20],
+                    "url": cta_url,
+                },
+            },
+        }
+        if header_text.strip():
+            interactive["header"] = {"type": "text", "text": header_text[:60]}
+        if footer_text.strip():
+            interactive["footer"] = {"text": footer_text[:60]}
+
+        url = f"https://graph.facebook.com/{self.api_version}/{pnid}/messages"
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to.replace("@c.us", ""),
+            "type": "interactive",
+            "interactive": interactive,
+        }
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            return response.json()

@@ -203,6 +203,31 @@ BUILTIN_TEMPLATES = [
             {"type": "FOOTER", "text": "IntraFlow Support Desk"},
         ],
     },
+    {
+        "name": "manish_traders_contact_card",
+        "language": "en_US",
+        "category": "UTILITY",
+        "status": "APPROVED",
+        "components": [
+            {"type": "HEADER", "format": "TEXT", "text": "Manish Traders — Shop & Contact"},
+            {
+                "type": "BODY",
+                "text": "{{1}}\n\nThank you for contacting Manish Traders! We appreciate your visit.",
+            },
+            {"type": "FOOTER", "text": "Mobile Displays, Parts & Repair Machines"},
+            {
+                "type": "BUTTONS",
+                "buttons": [
+                    {"type": "PHONE_NUMBER", "text": "Call Me", "phone_number": "+918305486161"},
+                    {
+                        "type": "URL",
+                        "text": "Locate Me",
+                        "url": "https://maps.google.com/?q=Manish+Traders+Chaitanya+Market+Ghora+Nakkas+Bhopal",
+                    },
+                ],
+            },
+        ],
+    },
 ]
 
 
@@ -384,6 +409,24 @@ async def simulate_inbound_message(
             "type": "chat",
         },
         skip_openwa=not request.send_via_openwa,
+    )
+
+
+@router.post("/send-expiry-reminders")
+async def trigger_expiry_reminders(
+    min_age_hours: float = 20.0,
+    max_age_hours: float = 23.5,
+    dry_run: bool = False,
+    current_user: Dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Send end-of-day 'Do you need anything more? Thank you!' reminders to expiring conversations."""
+    from src.services.queue_service import send_expiring_conversation_reminders
+
+    return await send_expiring_conversation_reminders(
+        min_age_hours=min_age_hours,
+        max_age_hours=max_age_hours,
+        dry_run=dry_run,
+        tenant_id=current_user.get("tenant_id"),
     )
 
 
@@ -735,3 +778,86 @@ async def send_whatsapp_template(
         "delivery_error": delivery_error,
         "message": saved_message,
     }
+
+
+class CreateWaFlowRequest(BaseModel):
+    name: str
+    categories: List[str] = ["OTHER"]
+    flow_json: Optional[Dict[str, Any]] = None
+
+
+class SendWaFlowRequest(BaseModel):
+    to: str
+    flow_id: str
+    body_text: str
+    header_text: str = "Quick Form"
+    cta_text: str = "Open"
+    screen: str = "WELCOME"
+
+
+@router.get("/meta-openapi/search")
+async def meta_openapi_search(
+    q: str = "",
+    limit: int = 12,
+    current_user: Dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Search Meta's official Business Messaging OpenAPI v23.0 specification."""
+    from src.services.meta_openapi_service import search_meta_openapi
+
+    results = search_meta_openapi(q, limit=limit)
+    return {"query": q, "count": len(results), "endpoints": results}
+
+
+@router.get("/flows")
+async def list_wa_flows(
+    current_user: Dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """List Meta WhatsApp Flows registered on the configured WABA."""
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    try:
+        flows = await MetaWhatsAppClient().list_flows()
+        return {"source": "meta", "flows": flows}
+    except Exception as exc:
+        return {"source": "fallback", "flows": [], "note": str(exc)}
+
+
+@router.post("/flows", status_code=status.HTTP_201_CREATED)
+async def create_wa_flow(
+    request: CreateWaFlowRequest,
+    current_user: Dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Create a Meta WhatsApp Flow (and optionally upload its flow.json)."""
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    try:
+        created = await MetaWhatsAppClient().create_flow(
+            name=request.name,
+            categories=request.categories,
+            flow_json=request.flow_json,
+        )
+        return {"created": True, "flow": created}
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.post("/flows/send")
+async def send_wa_flow(
+    request: SendWaFlowRequest,
+    current_user: Dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Send an interactive Meta WhatsApp Flow to a customer."""
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    try:
+        res = await MetaWhatsAppClient().send_flow_message(
+            to=request.to,
+            flow_id=request.flow_id,
+            body_text=request.body_text,
+            header_text=request.header_text,
+            cta_text=request.cta_text,
+            screen=request.screen,
+        )
+        return {"delivered": True, "response": res}
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

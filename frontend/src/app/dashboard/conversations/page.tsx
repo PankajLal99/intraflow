@@ -33,12 +33,19 @@ interface Attachment {
   kind: string
 }
 
+interface ChatButton {
+  label: string
+  type?: string
+  url: string
+}
+
 interface ChatMessage {
   id: string
   direction: string
   content: string
   created_at: string
   attachment?: Attachment | null
+  buttons?: ChatButton[]
 }
 
 interface WaTemplateComponent {
@@ -829,6 +836,21 @@ export default function ConversationsPage() {
                       {message.content && !(message.attachment && message.content === `Sent ${message.attachment.filename}`) ? (
                         <p>{linkify(message.content)}</p>
                       ) : null}
+                      {message.buttons && message.buttons.length > 0 && (
+                        <div className="mt-2 pt-2 border-t border-black/10 flex flex-wrap gap-1.5">
+                          {message.buttons.map((btn, bIdx) => (
+                            <a
+                              key={bIdx}
+                              href={btn.url}
+                              target={btn.type === 'phone' ? undefined : '_blank'}
+                              rel={btn.type === 'phone' ? undefined : 'noopener noreferrer'}
+                              className="inline-flex items-center gap-1 rounded-lg bg-white/90 hover:bg-white border border-black/10 px-3 py-1.5 text-xs font-semibold text-[#027eb5] shadow-sm transition"
+                            >
+                              {btn.label}
+                            </a>
+                          ))}
+                        </div>
+                      )}
                       <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781]">
                         <span>{formatTime(message.created_at)}</span>
                         {outbound && <CheckCheck className="h-3.5 w-3.5 text-[#53bdeb]" />}

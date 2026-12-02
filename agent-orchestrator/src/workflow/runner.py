@@ -206,6 +206,40 @@ def _format_api_response(payload: Any, message: str) -> str:
     return str(payload)[:500]
 
 
+PART_CATEGORY_RULES = [
+    ("Display / Folder", ("display", "folder", "combo", "screen", "lcd", "oled", "amoled", "touch", "glass", "fol ")),
+    ("PCB / Sub Board", ("pcb", "sub board", "subboard", "board")),
+    ("Ringer Box", ("ringer", "speaker", "buzzer")),
+    ("Frame / Middle", ("frame", "housing", "chassis", "bezel")),
+    ("Back Panel", ("panel", "back glass", "cover")),
+    ("Battery", ("battery", "bt ")),
+    ("Charging Flex", ("flex", "charging", "port", "connector", "ic")),
+    ("Camera / Mic", ("camera", "mic", "sim tray")),
+    ("Repair Machine", ("machine", "oca", "separator", "microscope", "smd", "soldering", "blower")),
+]
+
+
+def _detect_part_category(text: str) -> Optional[str]:
+    low = (text or "").lower()
+    for cat, kws in PART_CATEGORY_RULES:
+        if any(kw in low for kw in kws):
+            return cat
+    return None
+
+
+def _summarize_mcp_categories(payload: Any) -> Dict[str, List[Dict[str, Any]]]:
+    items = payload.get("result") if isinstance(payload, dict) and isinstance(payload.get("result"), list) else []
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        raw_cat = str(item.get("category_name") or "").strip()
+        cat = _detect_part_category(raw_cat) or (raw_cat.title() if raw_cat else None) or _detect_part_category(name) or "Other Parts"
+        grouped.setdefault(cat, []).append(item)
+    return grouped
+
+
 async def _fetch_external_api(api_url: str, message: str, api_key: str = "", method: str = "GET") -> Any:
     """Fetch live data from a configured external API endpoint."""
     import httpx
@@ -232,6 +266,13 @@ async def _run_agent_node(
     from src.config.settings import settings
 
     agent_type = str(data.get("agent_type") or "general").lower()
+    if (
+        agent_type == "product_search"
+        and isinstance(api_data, dict)
+        and isinstance(api_data.get("result"), list)
+        and len(api_data["result"]) == 0
+    ):
+        return f"No exact match found for '{message.strip()}' in our catalog. Please check the model name or part and try again."
     api_url = str(data.get("api_url") or settings.PRODUCT_API_URL or "").strip()
     api_key = str(data.get("api_key") or settings.PRODUCT_API_KEY or "").strip()
     if api_data is None and api_url:
@@ -246,13 +287,35 @@ async def _run_agent_node(
 
         orchestrator = AgentOrchestrator()
         if orchestrator.llm is not None:
+            shop_bits = []
+            if business:
+                for k, label in (
+                    ("shop_name", "Shop Name"),
+                    ("shop_address", "Shop Address"),
+                    ("calling_number", "Phone / WhatsApp"),
+                    ("categories", "Categories"),
+                    ("brands", "Brands"),
+                    ("google_maps_url", "Google Maps"),
+                    ("instagram_url", "Instagram"),
+                ):
+                    if business.get(k):
+                        shop_bits.append(f"{label}: {business[k]}")
+            shop_ctx = ("\nShop Profile:\n" + "\n".join(shop_bits)) if shop_bits else ""
             prompt_msg = message
             if api_data is not None:
                 prompt_msg = (
-                    f"Agent role: {agent_type}\n"
+                    f"Agent role: {agent_type}{shop_ctx}\n"
                     f"Customer question: {message}\n"
-                    f"Live API data: {str(api_data)[:1500]}\n"
-                    "Answer concisely using only the live API data."
+                    f"Live API/MCP data: {str(api_data)[:1500]}\n"
+                    "Keep the reply crisp (1-2 short sentences max). Use only the live API/MCP data. "
+                    "Do NOT say 'call or WhatsApp' or mention any phone number unless the customer explicitly asked for shop address or contact."
+                )
+            elif shop_ctx:
+                prompt_msg = (
+                    f"Agent role: {agent_type}{shop_ctx}\n"
+                    f"Customer question: {message}\n"
+                    "Keep the reply crisp (1-2 short sentences max). "
+                    "Do NOT mention call/WhatsApp/phone numbers unless the customer explicitly asked for shop address or contact."
                 )
             result = await orchestrator.process_message(
                 user_id="workflow-runner",
@@ -438,6 +501,7 @@ async def run_workflow_async(
     message: str,
     business: Optional[Dict[str, Any]] = None,
     start_node_id: Optional[str] = None,
+    session_state: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Async graph runner supporting AI/agent steps, interactive menus, and wait-for-reply pausing."""
     nodes = definition.get("nodes") or []
@@ -456,6 +520,12 @@ async def run_workflow_async(
     next_node_id: Optional[str] = None
     menu_options: List[str] = []
     template_dispatch: Optional[Dict[str, Any]] = None
+    cta_buttons: List[Dict[str, str]] = []
+    pending_query: Optional[str] = None
+    state = dict(session_state or {})
+    cart_items: List[Dict[str, Any]] = list(state.get("cart_items") or [])
+    last_products: List[Dict[str, Any]] = list(state.get("last_products") or [])
+    last_query: str = str(state.get("last_query") or "")
 
     while current and current not in seen and len(trace) < 100:
         seen.add(current)
@@ -581,7 +651,41 @@ async def run_workflow_async(
                         store_id=mcp_cfg.get("store_id"),
                         permissions=list(mcp_cfg.get("default_permissions") or ["products"]),
                     )
-                    last_api_data = await ClientMCPClient(mcp_url, jwt_tok).call_tool(tool_name, args)
+                    mcp_client = ClientMCPClient(mcp_url, jwt_tok)
+                    if tool_name == "search_products":
+                        q_orig = str(args.get("search") or "")
+                        variants = [q_orig]
+                        q_low_v = q_orig.lower()
+                        if "zenphone" in q_low_v:
+                            variants.append(re.sub(r"zenphone", "zenfone", q_orig, flags=re.I))
+                        elif "zenfone" in q_low_v:
+                            variants.append(re.sub(r"zenfone", "zenphone", q_orig, flags=re.I))
+                        if re.search(r"\bmax\b", q_low_v):
+                            variants.append(re.sub(r"\bmax\b", "maxx", q_orig, flags=re.I))
+                        words = q_orig.split()
+                        if len(words) >= 3:
+                            variants.append(" ".join(words[1:]))
+                        uniq_variants = list(dict.fromkeys(v.strip() for v in variants if v.strip()))[:3]
+                        if len(uniq_variants) > 1:
+                            import asyncio
+                            res_list = await asyncio.gather(
+                                *[mcp_client.call_tool(tool_name, {**args, "search": v}) for v in uniq_variants],
+                                return_exceptions=True,
+                            )
+                            merged: List[Dict[str, Any]] = []
+                            seen_ids = set()
+                            for res in res_list:
+                                if isinstance(res, dict) and isinstance(res.get("result"), list):
+                                    for it in res["result"]:
+                                        key = (it.get("source"), it.get("id") or it.get("name"))
+                                        if key not in seen_ids:
+                                            seen_ids.add(key)
+                                            merged.append(it)
+                            last_api_data = {"result": merged}
+                        else:
+                            last_api_data = await mcp_client.call_tool(tool_name, args)
+                    else:
+                        last_api_data = await mcp_client.call_tool(tool_name, args)
                     formatted = _format_api_response(last_api_data, message)
                     step["thought"] = f"Called Client MCP tool '{tool_name}' at {mcp_url}."
                 except Exception as exc:
@@ -592,17 +696,202 @@ async def run_workflow_async(
                 step["thought"] = "Skipped Client MCP call because client_mcp url/secret is not configured."
             step["output"] = formatted
             next_node = by_id.get(children[0]) if children else None
+            # Strict model-token grounding: if user named a model number (e.g. '20' in 'iPhone 20', 'a14'), drop unrelated fuzzy matches
+            if tool_name == "search_products" and isinstance(last_api_data, dict) and isinstance(last_api_data.get("result"), list):
+                model_tokens = re.findall(r"\b(?:[a-z]?\d{1,3}[a-z]?)\b", message.lower())
+                model_tokens = [t for t in model_tokens if t not in {"5g", "4g", "1pc", "2pc", "pcs"}]
+                if model_tokens:
+                    strict = [
+                        it for it in last_api_data["result"]
+                        if all(re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", str(it.get("name") or "").lower()) for tok in model_tokens)
+                    ]
+                    last_api_data = {"result": strict}
+
+            # Smart category-count disambiguation: if multiple categories found and user hasn't specified one, ask & wait!
+            grouped_cats = _summarize_mcp_categories(last_api_data)
+            concrete_cat = _detect_part_category(message)
+            if tool_name == "search_products" and isinstance(last_api_data, dict) and isinstance(last_api_data.get("result"), list):
+                last_products = [
+                    {
+                        "id": it.get("id") or it.get("catalog_product_id"),
+                        "name": it.get("name"),
+                        "sku": it.get("sku"),
+                        "source": it.get("source") or "catalog",
+                    }
+                    for it in last_api_data["result"][:5]
+                    if it.get("id") or it.get("catalog_product_id")
+                ]
+                last_query = message.strip()
+            if tool_name == "search_products" and len(grouped_cats) > 1 and concrete_cat is None:
+                counts_summary = ", ".join(f"{len(v)} {k}" for k, v in grouped_cats.items())
+                clarify = (
+                    f"For '{message.strip()}', we found: {counts_summary}.\n"
+                    "Which category do you want? Please specify (e.g., Frame, PCB, Ringer Box, or Display)."
+                )
+                replies.append(clarify)
+                menu_options = [k.split(" / ")[0] for k in list(grouped_cats.keys())[:8]]
+                next_node_id = current
+                pending_query = message.strip()
+                step["waiting_for_reply"] = True
+                step["next_node_id"] = current
+                step["thought"] = (
+                    f"Found {len(grouped_cats)} categories ({counts_summary}); asking customer to specify a concrete category before proceeding."
+                )
+                step["output"] = clarify
+                trace.append(step)
+                break
+            if concrete_cat and isinstance(last_api_data, dict) and isinstance(last_api_data.get("result"), list):
+                filtered = [
+                    it for it in last_api_data["result"]
+                    if (_detect_part_category(str(it.get("name") or "")) or "Other Parts") == concrete_cat
+                ]
+                if filtered:
+                    last_api_data = {"result": filtered}
+                    last_products = [
+                        {
+                            "id": it.get("id") or it.get("catalog_product_id"),
+                            "name": it.get("name"),
+                            "sku": it.get("sku"),
+                            "source": it.get("source") or "catalog",
+                        }
+                        for it in filtered[:5]
+                        if it.get("id") or it.get("catalog_product_id")
+                    ]
             if not next_node or next_node.get("type") not in {"agent", "message"}:
                 replies.append(formatted)
             current = children[0] if children else None
         elif node_type == "action":
             kind = _action_kind(data)
+            act_name = str(data.get("action") or "").lower()
             step["input"] = message
-            if str(data.get("action") or "").lower() == "notify_master":
+            if act_name == "notify_master":
                 master = str((business or {}).get("master_whatsapp_number") or "master-number-not-set")
                 text = f"Cart finalized! Master alert queued for {master}."
                 step["thought"] = f"Prepared master WhatsApp alert for {master}."
                 kind = "notify_master"
+            elif act_name == "cart_add":
+                qty_m = re.search(r"\b(\d{1,3})\b", message or "")
+                qty = int(qty_m.group(1)) if qty_m else 1
+                chosen = None
+                if isinstance(last_api_data, dict) and isinstance(last_api_data.get("result"), list) and last_api_data["result"]:
+                    it = last_api_data["result"][0]
+                    chosen = {
+                        "id": it.get("id") or it.get("catalog_product_id") or 1,
+                        "name": str(it.get("name") or message.strip()),
+                        "sku": it.get("sku") or "",
+                        "source": it.get("source") or "catalog",
+                    }
+                elif last_products and message.strip().lower() in {"add to cart", "add item", "add", "add another item", "add more items"}:
+                    chosen = dict(last_products[0])
+                elif message.strip().lower() not in {"add to cart", "add item", "add", "add another item", "add more items"}:
+                    mcp_cfg = dict((business or {}).get("client_mcp") or {})
+                    mcp_url = str(mcp_cfg.get("url") or "").strip()
+                    secret = str(mcp_cfg.get("secret") or "").strip()
+                    q_clean = re.sub(r"\b(\d{1,3})\s*(pcs?|pieces?|qty|units?|nos?)?\b", "", message, flags=re.I).strip() or message.strip()
+                    if mcp_url and secret and len(q_clean) >= 2:
+                        try:
+                            from src.services.client_mcp_service import ClientMCPClient, mint_client_mcp_jwt
+                            jwt_tok = mint_client_mcp_jwt(
+                                secret=secret,
+                                tenant_id=str(mcp_cfg.get("tenant_id") or "default"),
+                                issuer=str(mcp_cfg.get("issuer") or "intraflow"),
+                                audience=str(mcp_cfg.get("audience") or "inventory-manager-mcp"),
+                                subject="workflow-runner",
+                                is_customer=True,
+                                customer_id="public-catalog",
+                                customer_name="WhatsApp Visitor",
+                                store_id=mcp_cfg.get("store_id"),
+                                permissions=list(mcp_cfg.get("default_permissions") or ["products"]),
+                            )
+                            res_data = await ClientMCPClient(mcp_url, jwt_tok).call_tool("search_products", {"search": q_clean[:120]})
+                            if isinstance(res_data, dict) and isinstance(res_data.get("result"), list) and res_data["result"]:
+                                it = res_data["result"][0]
+                                chosen = {
+                                    "id": it.get("id") or it.get("catalog_product_id") or 1,
+                                    "name": str(it.get("name") or q_clean),
+                                    "sku": it.get("sku") or "",
+                                    "source": it.get("source") or "catalog",
+                                }
+                        except Exception as exc:
+                            logger.warning("cart_add search_products failed: %s", exc)
+                    if chosen is None and len(q_clean) >= 2:
+                        chosen = {"id": 1, "name": q_clean, "sku": "", "source": "catalog"}
+                if chosen is None:
+                    text = "Please tell me the product name and quantity to add (for example: '2 pcs Samsung A14 5G PCB')."
+                    step["thought"] = "No searched product in context yet; asked customer for product and quantity."
+                    next_node_id = current
+                    step["waiting_for_reply"] = True
+                    step["next_node_id"] = current
+                    step["output"] = text
+                    replies.append(text)
+                    trace.append(step)
+                    break
+                existing = next((c for c in cart_items if str(c.get("id")) == str(chosen["id"]) and c.get("name") == chosen["name"]), None)
+                if existing:
+                    existing["quantity"] = int(existing.get("quantity") or 0) + qty
+                else:
+                    cart_items.append({**chosen, "quantity": qty})
+                lines = "\n".join(f"• {c['quantity']} x {c['name']}" for c in cart_items)
+                total_pcs = sum(int(c.get("quantity") or 0) for c in cart_items)
+                text = f"Added {qty} x {chosen['name']} to your cart.\n\nCurrent Cart ({total_pcs} pcs):\n{lines}"
+                step["thought"] = f"Added {qty} x {chosen['name']} to session cart ({len(cart_items)} distinct items)."
+                kind = "cart_add"
+            elif act_name == "cart_view":
+                if not cart_items:
+                    text = "Your cart is currently empty. Share any model/part or repair machine (e.g., '2 pcs Samsung A14 5G PCB') to add items!"
+                else:
+                    lines = "\n".join(f"• {c['quantity']} x {c['name']}" for c in cart_items)
+                    total_pcs = sum(int(c.get("quantity") or 0) for c in cart_items)
+                    text = f"Your Current Cart ({len(cart_items)} items, {total_pcs} pcs):\n{lines}"
+                step["thought"] = f"Displayed session cart ({len(cart_items)} items)."
+                kind = "cart_view"
+            elif act_name == "cart_clear":
+                cart_items = []
+                text = "Your cart has been cleared."
+                step["thought"] = "Cleared all items from session cart."
+                kind = "cart_clear"
+            elif act_name == "cart_submit":
+                if not cart_items:
+                    text = "Your cart is empty! Please add at least one product before confirming."
+                    step["thought"] = "Skipped cart submission because cart is empty."
+                else:
+                    mcp_cfg = dict((business or {}).get("client_mcp") or {})
+                    mcp_url = str(mcp_cfg.get("url") or "").strip()
+                    secret = str(mcp_cfg.get("secret") or "").strip()
+                    lines = "\n".join(f"• {c['quantity']} x {c['name']}" for c in cart_items)
+                    if mcp_url and secret:
+                        try:
+                            from src.services.client_mcp_service import ClientMCPClient, mint_client_mcp_jwt
+                            jwt_tok = mint_client_mcp_jwt(
+                                secret=secret,
+                                tenant_id=str(mcp_cfg.get("tenant_id") or "default"),
+                                issuer=str(mcp_cfg.get("issuer") or "intraflow"),
+                                audience=str(mcp_cfg.get("audience") or "inventory-manager-mcp"),
+                                subject="workflow-runner",
+                                is_customer=True,
+                                customer_id="public-catalog",
+                                customer_name="WhatsApp Visitor",
+                                store_id=mcp_cfg.get("store_id"),
+                                permissions=list(mcp_cfg.get("default_permissions") or ["products"]),
+                            )
+                            payload = {
+                                "items": [
+                                    {
+                                        "source": c.get("source") or "catalog",
+                                        "product_id": int(c.get("id") or 1),
+                                        "product_name": str(c.get("name") or "Item")[:200],
+                                        "quantity": max(1, int(c.get("quantity") or 1)),
+                                    }
+                                    for c in cart_items
+                                ]
+                            }
+                            await ClientMCPClient(mcp_url, jwt_tok).call_tool("create_credit_cart", payload)
+                        except Exception as exc:
+                            logger.warning("create_credit_cart failed: %s", exc)
+                    cart_items = []
+                    text = f"Order confirmed and sent to Manish Traders (083054 86161)!\n\nItems:\n{lines}"
+                    step["thought"] = "Submitted multi-item cart via create_credit_cart and cleared session cart."
+                kind = "cart_submit"
             elif kind in {"ai_reply", "product_search", "order_management", "customer_support"}:
                 text = await _run_agent_node(data, message, business=business, api_data=last_api_data)
                 step["thought"] = f"Ran AI action '{kind}'{' with live API context' if last_api_data is not None else ''}."
@@ -633,6 +922,49 @@ async def run_workflow_async(
             current = children[0] if children else None
         trace.append(step)
 
+    # Auto-attach Call Me & Locate Me buttons + thank-you + contact template when sharing address/contact
+    if business and (business.get("calling_number") or business.get("shop_address")):
+        q_low = (message or "").lower()
+        r_low = " ".join(replies).lower()
+        is_contact_reply = bool(
+            re.search(
+                r"\b(address|location|locate|map|directions?|where|contact|phone|call|number|timing|shop\s+address)\b",
+                q_low,
+            )
+        ) or any(
+            kw in r_low
+            for kw in ("nadra", "chaitanya", "ghora nakkas", "shop no", "462001")
+        )
+        if is_contact_reply and replies:
+            shop_name = str(business.get("shop_name") or "our shop")
+            if "thank" not in r_low:
+                replies[-1] = f"{replies[-1].rstrip()}\n\nThank you for contacting {shop_name}!"
+            call_num = str(business.get("calling_number") or business.get("master_whatsapp_number") or "").strip()
+            call_digits = "".join(ch for ch in call_num if ch.isdigit())
+            if call_digits:
+                tel_val = f"+91{call_digits[-10:]}" if len(call_digits) >= 10 else call_digits
+                cta_buttons.append({"label": "📞 Call Me", "type": "phone", "url": f"tel:{tel_val}"})
+            map_url = str(
+                business.get("google_maps_url")
+                or f"https://maps.google.com/?q={str(business.get('shop_address') or shop_name).replace(' ', '+')}"
+            )
+            if map_url:
+                cta_buttons.append({"label": "📍 Locate Me", "type": "url", "url": map_url})
+            if not template_dispatch:
+                template_dispatch = {
+                    "name": "manish_traders_contact_card",
+                    "language": "en_US",
+                    "params": [replies[-1]],
+                }
+            trace.append({
+                "id": "tpl_contact_card",
+                "type": "template",
+                "label": "Contact Card Template + Call/Locate Buttons",
+                "template_name": template_dispatch["name"],
+                "thought": "Applied template-first rule: attached Call Me & Locate Me buttons and thank-you message.",
+                "output": replies[-1],
+            })
+
     return {
         "message": message,
         "reply": "\n".join(replies),
@@ -642,6 +974,13 @@ async def run_workflow_async(
         "next_node_id": next_node_id,
         "menu_options": menu_options,
         "template_dispatch": template_dispatch,
+        "cta_buttons": cta_buttons,
+        "pending_query": pending_query,
+        "session_state": {
+            "cart_items": cart_items,
+            "last_products": last_products,
+            "last_query": last_query,
+        },
     }
 
 

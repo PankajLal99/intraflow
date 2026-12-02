@@ -27,7 +27,7 @@ from src.api import whatsapp_routes
 from src.api import api_registry_routes
 from src.webhooks import webhook_router
 from src.database import init_db, close_db
-from src.services.queue_service import start_worker, close_redis
+from src.services.queue_service import start_worker, start_expiry_reminder_worker, close_redis
 
 logging.basicConfig(
     level=logging.INFO,
@@ -51,11 +51,13 @@ async def lifespan(app: FastAPI):
     await ensure_platform_admin()
     
     worker_task = asyncio.create_task(start_worker())
-    logger.info("Message queue worker started")
+    expiry_task = asyncio.create_task(start_expiry_reminder_worker())
+    logger.info("Message queue worker & expiry reminder worker started")
     
     yield
     
     worker_task.cancel()
+    expiry_task.cancel()
     await close_redis()
     await close_db()
     logger.info("Shutting down IntraFlow Agent Orchestrator")
