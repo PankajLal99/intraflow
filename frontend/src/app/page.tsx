@@ -143,8 +143,9 @@ export default function LandingPage() {
             {/* Desktop Menu */}
             <div className="hidden md:flex items-center space-x-8">
               <a href="#features" className="text-gray-700 hover:text-blue-600 transition">Features</a>
+              <a href="#screenshots" className="text-gray-700 hover:text-blue-600 transition">Screenshots</a>
               <a href="#pricing" className="text-gray-700 hover:text-blue-600 transition">Pricing</a>
-              <a href="#about" className="text-gray-700 hover:text-blue-600 transition">About</a>
+              <Link href="/privacy-policy" className="text-gray-700 hover:text-blue-600 transition">Privacy</Link>
               <Link href="/login" className="text-gray-700 hover:text-blue-600 transition">
                 Login
               </Link>
@@ -310,6 +311,131 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* Product Screenshots Showcase */}
+      <section id="screenshots" className="py-20 bg-white border-y border-slate-100">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-14">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-700 mb-3">
+              LIVE PRODUCT PREVIEWS
+            </span>
+            <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 mb-3">
+              See IntraFlow in Action
+            </h2>
+            <p className="text-lg text-gray-600 max-w-2xl mx-auto">
+              Real-time WhatsApp Web inbox, visual MCP workflow builder, and glass-box agent telemetry.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            {/* Screenshot 1: WhatsApp Web Inbox */}
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 shadow-lg overflow-hidden flex flex-col">
+              <div className="bg-slate-900 px-4 py-2.5 flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                <span className="ml-2 text-[11px] font-mono text-slate-300">intraflow.in/dashboard/conversations</span>
+              </div>
+              <div className="p-3 bg-[#efeae2] flex-1 space-y-2.5 text-xs">
+                <div className="rounded-lg bg-[#f0f2f5] px-3 py-2 flex items-center justify-between border border-[#d1d7db]">
+                  <div className="flex items-center gap-2">
+                    <span className="h-6 w-6 rounded-full bg-[#00a884] text-white font-bold text-[10px] flex items-center justify-center">MT</span>
+                    <span className="font-semibold text-slate-800">Manish Traders</span>
+                  </div>
+                  <span className="text-[10px] text-emerald-700 font-medium">● Live 3s</span>
+                </div>
+                <div className="bg-white rounded-lg rounded-tl-none px-3 py-2 max-w-[85%] shadow-sm text-slate-800">
+                  Hi! Do you have biscuits &amp; disposable cups?
+                </div>
+                <div className="ml-auto bg-[#d9fdd3] rounded-lg rounded-tr-none px-3 py-2 max-w-[88%] shadow-sm text-slate-900 space-y-1">
+                  <p className="font-medium">Hi! Welcome to Manish Traders. How can I help?</p>
+                  <p className="text-[11px] text-slate-700">1. Product &amp; Stock · 2. Shop Address · 3. Build Cart</p>
+                  <p className="text-[10px] text-right text-[#53bdeb] font-semibold">17:42 ✓✓</p>
+                </div>
+                <div className="ml-auto bg-[#d9fdd3] rounded-lg px-2.5 py-2 max-w-[80%] shadow-sm flex items-center gap-2">
+                  <span className="px-1.5 py-1 rounded bg-rose-600 text-white text-[9px] font-bold">PDF</span>
+                  <span className="text-[11px] font-medium text-slate-800 truncate">Catalog_Quote.pdf</span>
+                </div>
+              </div>
+              <div className="p-4 bg-white border-t border-slate-200">
+                <h3 className="font-bold text-slate-900">WhatsApp Web Inbox</h3>
+                <p className="text-xs text-slate-600 mt-1">Unread filters, desktop alerts, inline PDF/image cards, and Meta template previews.</p>
+              </div>
+            </div>
+
+            {/* Screenshot 2: Visual Workflow & Client MCP Builder */}
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 shadow-lg overflow-hidden flex flex-col">
+              <div className="bg-slate-900 px-4 py-2.5 flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                <span className="ml-2 text-[11px] font-mono text-slate-300">intraflow.in/dashboard/workflows</span>
+              </div>
+              <div className="p-4 bg-slate-50 flex-1 flex flex-col justify-center space-y-2 text-xs">
+                <div className="rounded-lg border border-emerald-200 bg-white p-2.5 shadow-sm flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">1. Incoming WhatsApp</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">TRIGGER</span>
+                </div>
+                <div className="text-center text-slate-400 text-[10px]">↓</div>
+                <div className="rounded-lg border border-amber-200 bg-white p-2.5 shadow-sm flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">2. AI / Regex Condition</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-semibold">ROUTER</span>
+                </div>
+                <div className="text-center text-slate-400 text-[10px]">↓ yes</div>
+                <div className="rounded-lg border border-cyan-200 bg-white p-2.5 shadow-sm flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">3. Client MCP: search_products</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-50 text-cyan-700 font-semibold">MCP TOOL</span>
+                </div>
+                <div className="text-center text-slate-400 text-[10px]">↓</div>
+                <div className="rounded-lg border border-indigo-200 bg-white p-2.5 shadow-sm flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">4. AI Agent + Master Alert</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">AGENT</span>
+                </div>
+              </div>
+              <div className="p-4 bg-white border-t border-slate-200">
+                <h3 className="font-bold text-slate-900">Visual &amp; MCP Workflow Builder</h3>
+                <p className="text-xs text-slate-600 mt-1">Wait-for-reply pausing, AI/regex branching, and plug-and-play Client MCP tools.</p>
+              </div>
+            </div>
+
+            {/* Screenshot 3: Glass-Box Analytics */}
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 shadow-lg overflow-hidden flex flex-col">
+              <div className="bg-slate-900 px-4 py-2.5 flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                <span className="ml-2 text-[11px] font-mono text-slate-300">intraflow.in/dashboard/analytics</span>
+              </div>
+              <div className="p-4 bg-white flex-1 space-y-2.5 text-xs">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg border border-slate-200 p-2">
+                    <p className="text-[10px] text-slate-500">Messaging</p>
+                    <p className="text-base font-bold text-slate-900">24</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-2">
+                    <p className="text-[10px] text-slate-500">Agents</p>
+                    <p className="text-base font-bold text-emerald-600">5 / 5</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-2">
+                    <p className="text-[10px] text-slate-500">Latency</p>
+                    <p className="text-base font-bold text-indigo-600">320ms</p>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase text-indigo-700">Agent Glass-Box Inspector</p>
+                  <p className="text-[11px] text-slate-700"><strong>In:</strong> &ldquo;Where is ORD-1002?&rdquo;</p>
+                  <p className="text-[11px] text-slate-700"><strong>Thought:</strong> Matched regex <code>\bORD-\d+\b</code> → YES</p>
+                  <p className="text-[11px] text-emerald-700"><strong>Out:</strong> Order ORD-1002 was delivered yesterday.</p>
+                </div>
+              </div>
+              <div className="p-4 bg-white border-t border-slate-200">
+                <h3 className="font-bold text-slate-900">Glass-Box Live Telemetry</h3>
+                <p className="text-xs text-slate-600 mt-1">Inspect every incoming message, AI decision, MCP call, and agent thought in real time.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Pricing Section */}
       <section id="pricing" className="py-20 bg-white">
         <div className="max-w-7xl mx-auto px-4">
@@ -427,9 +553,10 @@ export default function LandingPage() {
             <div>
               <h4 className="font-semibold mb-4">Legal</h4>
               <ul className="space-y-2 text-gray-400">
-                <li><a href="#" className="hover:text-white transition">Privacy</a></li>
-                <li><a href="#" className="hover:text-white transition">Terms</a></li>
-                <li><a href="#" className="hover:text-white transition">Security</a></li>
+                <li><Link href="/privacy-policy" className="hover:text-white transition">Privacy Policy</Link></li>
+                <li><Link href="/data-policy" className="hover:text-white transition">Data Policy</Link></li>
+                <li><Link href="/terms" className="hover:text-white transition">Terms &amp; Conditions</Link></li>
+                <li><Link href="/security" className="hover:text-white transition">Security</Link></li>
               </ul>
             </div>
           </div>
