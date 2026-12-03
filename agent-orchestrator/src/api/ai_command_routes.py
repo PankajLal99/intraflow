@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.jwt import get_current_user
+from src.agents.intraflow_langgraph import build_intraflow_graph, load_system_rules
 from src.config.settings import settings
 from src.database import get_db
 from src.database.models import AICommandMessage, AICommandSession, FeatureRequest, Tenant, Workflow, WorkflowStatus
@@ -95,6 +96,11 @@ def _parse_command_deterministic(prompt: str) -> Dict[str, Any]:
         }
     if wants_list_groups:
         return {"intent": "list_groups"}
+    if re.search(r"\b(hello\s*world|hellow\s*world|python\s*code|java\s*code|javascript|c\+\+|html\s*page|write\s+a\s+(poem|essay|story|song)|tell\s+me\s+a\s+joke|recipe)\b", low) and not re.search(
+        r"\b(whatsapp|intraflow|workflow|template|flow|group|attend[ae]nce|order|product|inventory|webhook|mcp|customer)\b",
+        low,
+    ):
+        return {"intent": "out_of_scope"}
     if re.search(r"\b(create|build|make|setup|design|add|generate)\b.*\bworkflow\b", low):
         return {"intent": "create_workflow", "prompt": prompt}
     if re.search(
@@ -146,7 +152,8 @@ async def _parse_command_with_ai(prompt: str) -> Dict[str, Any]:
                                 "and ANY Meta WhatsApp Cloud API operation (templates, flows, QR codes, business profile, phone numbers, interactive messages, media, analytics). "
                                 "If the user asks for an external integration or feature NOT supported by IntraFlow or Meta WhatsApp Cloud API (e.g., Shopify sync, Tally/GST daily report, voice calling, custom ERP sync), "
                                 "set intent='feature_request', feasible=true/false, and write a concise 2-3 sentence technical 'proposed_solution'. "
-                                "Otherwise return JSON with key 'intent' in {'create_workflow', 'create_group_and_automate', 'send_attendance_event', 'list_groups', 'whatsapp_operation', 'search_products', 'general'}. "
+                                "If the user asks for something completely unrelated to IntraFlow or business/WhatsApp operations (e.g., writing generic Python/HTML code, hello world, poems, jokes, general homework), set intent='out_of_scope'. "
+                                "Otherwise return JSON with key 'intent' in {'create_workflow', 'create_group_and_automate', 'send_attendance_event', 'list_groups', 'whatsapp_operation', 'search_products', 'general', 'out_of_scope'}. "
                                 "For whatsapp_operation include: operation_query (str, concise keywords for Meta OpenAPI search). "
                                 "For create_group_and_automate include: group_name (str), phones (list[str]), attendance_automation (bool). "
                                 "For send_attendance_event include: employee_name (str), event_type ('check_in'|'check_out'). "
@@ -221,8 +228,15 @@ def _analyze_command_conflicts(
     prompt_terms = {
         tok
         for tok in re.findall(r"[a-z0-9_]{3,}", low)
-        if tok not in {"the", "and", "for", "with", "this", "that", "all", "whatsapp", "from", "into", "always", "send", "create", "make", "show", "list"}
+        if tok not in {
+            "the", "and", "for", "with", "this", "that", "all", "whatsapp", "from", "into",
+            "always", "send", "create", "make", "show", "list", "what", "can", "how", "why",
+            "when", "where", "who", "does", "are", "you", "have", "has", "had", "will",
+            "would", "should", "could", "about", "please", "tell", "want", "need", "like", "use",
+        }
     }
+
+    is_read_only_op = intent == "whatsapp_operation" and str((planned_op or {}).get("method") or "GET").upper() == "GET"
 
     # 1. Check existing workflows for trigger/domain clashes
     for wf in workflows:
@@ -236,10 +250,16 @@ def _analyze_command_conflicts(
         )
         is_whatsapp_clash = (
             intent == "whatsapp_operation"
+            and not is_read_only_op
             and len(overlap) >= 2
             and wf_status == "active"
         )
-        if is_attendance_clash or is_whatsapp_clash or (wf_status == "active" and len(overlap) >= 3):
+        is_workflow_clash = (
+            intent == "create_workflow"
+            and wf_status == "active"
+            and len(overlap) >= 2
+        )
+        if is_attendance_clash or is_whatsapp_clash or is_workflow_clash:
             conflicts.append({
                 "severity": "warning",
                 "source": "workflow",
@@ -500,6 +520,70 @@ def _run_ai_self_tests(
     return {"passed": passed, "total": len(checks), "checks": checks}
 
 
+def _format_whatsapp_result_human(plan: Dict[str, Any], api_result: Any, prompt: str = "") -> str:
+    """Turn a raw Meta Graph API response into a clear, human-readable message."""
+    path = str(plan.get("path") or "").lower()
+    low_prompt = (prompt or "").lower()
+    is_capability_question = bool(re.search(r"\b(what\s+can|how\s+do|how\s+can|explain|capabilities|what\s+does)\b", low_prompt))
+    data_list = api_result.get("data") if isinstance(api_result, dict) else None
+
+    if "message_templates" in path and isinstance(data_list, list):
+        if is_capability_question:
+            count_note = (
+                "Right now you have 0 templates in this account."
+                if not data_list
+                else f"Right now you have {len(data_list)} template(s) in this account."
+            )
+            return (
+                "With WhatsApp Message Templates in IntraFlow, you can:\n"
+                "• Create & submit `UTILITY`, `MARKETING`, or `AUTHENTICATION` templates to Meta for approval\n"
+                "• Send approved templates to customers even outside the 24-hour reply window (order updates, payment reminders, OTPs)\n"
+                "• Track approval status (`APPROVED`, `PENDING`, `REJECTED`) and use dynamic variables like `{{1}}`, `{{2}}`\n\n"
+                f"{count_note} Open **Templates** or ask me to draft & submit one for you."
+            )
+        if not data_list:
+            return "You don't have any WhatsApp message templates in this account yet. You can create one in Templates or ask me to draft one."
+        preview = ", ".join(
+            f"{t.get('name')} ({t.get('status', 'unknown')})" for t in data_list[:8] if isinstance(t, dict)
+        )
+        return f"Found {len(data_list)} WhatsApp message template(s): {preview}."
+
+    if "/flows" in path and isinstance(data_list, list):
+        if not data_list:
+            return "No WhatsApp Flows are created in this account yet."
+        preview = ", ".join(
+            f"{f.get('name')} ({f.get('status', 'DRAFT')})" for f in data_list[:8] if isinstance(f, dict)
+        )
+        return f"Found {len(data_list)} WhatsApp Flow(s): {preview}."
+
+    if "whatsapp_business_profile" in path and isinstance(data_list, list):
+        prof = data_list[0] if data_list and isinstance(data_list[0], dict) else {}
+        if not prof:
+            return "WhatsApp Business Profile is connected, but no profile fields are filled out yet."
+        parts = [f"{k.replace('_', ' ').title()}: {v}" for k, v in prof.items() if v and k != "messaging_product"]
+        return "Your WhatsApp Business Profile is active" + (f" — {', '.join(parts)}." if parts else ".")
+
+    if "phone_numbers" in path and isinstance(data_list, list):
+        if not data_list:
+            return "No phone numbers found in this WhatsApp Business Account."
+        items = [
+            f"{p.get('display_phone_number')} ({p.get('verified_name', '')} · {p.get('status') or p.get('platform_type', 'active')})"
+            for p in data_list[:6]
+            if isinstance(p, dict)
+        ]
+        return f"Found {len(data_list)} phone number(s): {'; '.join(items)}."
+
+    if "message_qrdls" in path and isinstance(data_list, list):
+        if not data_list:
+            return "No WhatsApp QR codes have been created for this number yet."
+        return f"Found {len(data_list)} WhatsApp QR code(s) for this number."
+
+    summary = str(plan.get("summary") or "WhatsApp operation").strip()
+    if isinstance(data_list, list):
+        return f"{summary} completed — returned {len(data_list)} item(s)."
+    return f"{summary} completed successfully."
+
+
 @router.post("/command")
 async def run_ai_command(
     request: AICommandRequest,
@@ -549,9 +633,17 @@ async def run_ai_command(
         )
     )
 
-    response = await _execute_ai_command_core(request, current_user, tenant, ctx, workflows, db)
-    test_report = _run_ai_self_tests(response, len(workflows), ctx)
-    response["test_report"] = test_report
+    compiled_graph = build_intraflow_graph(
+        execute_fn=lambda: _execute_ai_command_core(request, current_user, tenant, ctx, workflows, db),
+        self_test_fn=lambda res: _run_ai_self_tests(res, len(workflows), ctx),
+    )
+    graph_out = await compiled_graph.ainvoke({
+        "prompt": request.prompt,
+        "execute": request.execute,
+        "tenant_name": tenant.name,
+        "workflows_count": len(workflows),
+    })
+    response = dict(graph_out.get("response") or {})
     response["session_id"] = str(session.id)
 
     payload_copy = {k: v for k, v in response.items() if k not in {"reply", "intent", "session_id"}}
@@ -629,12 +721,18 @@ async def stream_ai_command(
                     )
                 )
 
-                response = await _execute_ai_command_core(request, current_user, tenant, ctx, workflows, db, emit=emit)
-                await emit({"type": "step", "step": "ai_self_test", "status": "running", "label": "Running AI self-test verification checks..."})
-                test_report = _run_ai_self_tests(response, len(workflows), ctx)
-                await emit({"type": "step", "step": "ai_self_test", "status": "ok", "label": f"AI self-test: {test_report['passed']}/{test_report['total']} checks passed"})
-
-                response["test_report"] = test_report
+                compiled_graph = build_intraflow_graph(
+                    execute_fn=lambda: _execute_ai_command_core(request, current_user, tenant, ctx, workflows, db, emit=emit),
+                    self_test_fn=lambda res: _run_ai_self_tests(res, len(workflows), ctx),
+                    emit_fn=emit,
+                )
+                graph_out = await compiled_graph.ainvoke({
+                    "prompt": request.prompt,
+                    "execute": request.execute,
+                    "tenant_name": tenant.name,
+                    "workflows_count": len(workflows),
+                })
+                response = dict(graph_out.get("response") or {})
                 response["session_id"] = str(session.id)
 
                 payload_copy = {k: v for k, v in response.items() if k not in {"reply", "intent", "session_id"}}
@@ -815,10 +913,11 @@ async def _execute_ai_command_core(
                 phone_number_id=pnid,
             )
             steps.append({"step": "execute_meta_openapi", "status": "ok"})
-            preview = json.dumps(api_result, indent=2, default=str)[:900]
+            human_reply = _format_whatsapp_result_human(plan, api_result, request.prompt)
+            await _emit("execute_meta_openapi", "ok", human_reply)
             return {
                 "intent": intent,
-                "reply": f"{conflict_banner}Executed `{plan.get('method')} {plan.get('path')}`:\n```json\n{preview}\n```",
+                "reply": f"{conflict_banner}{human_reply}",
                 "plan": plan,
                 "result": api_result,
                 "openapi_matches": openapi_matches[:5],
@@ -1033,6 +1132,20 @@ async def _execute_ai_command_core(
             "steps": [{"step": "log_to_admin_profile", "status": "ok"}],
         }
 
+    if intent == "out_of_scope":
+        steps.append({"step": "intraflow_scope_guard", "status": "blocked"})
+        return {
+            "intent": "out_of_scope",
+            "reply": (
+                "I'm the **IntraFlow Workspace AI** — I only handle IntraFlow & WhatsApp Business operations "
+                "(workflows, Meta templates & flows, WhatsApp groups, attendance rules, product/order queries, and feature requests). "
+                "General coding or off-topic requests are blocked by the workspace scope guard."
+            ),
+            "conflicts": conflicts,
+            "workflows_checked": len(workflows),
+            "steps": steps,
+        }
+
     # Product search or general assistant query
     mcp_cfg = dict(ctx.get("client_mcp") or {})
     if intent == "search_products" and mcp_cfg.get("url") and mcp_cfg.get("secret"):
@@ -1068,6 +1181,14 @@ async def _execute_ai_command_core(
         context={"business": ctx, "enabled_agents": enabled_map(ctx)},
     )
     return {"intent": intent, "reply": res.get("response") or "Done.", "conflicts": conflicts, "workflows_checked": len(workflows)}
+
+
+@router.get("/rules")
+async def get_ai_system_rules(
+    _: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return the active IntraFlow system rules & embedded skills enforced by the LangGraph agent."""
+    return {"rules": load_system_rules()}
 
 
 @router.get("/sessions")

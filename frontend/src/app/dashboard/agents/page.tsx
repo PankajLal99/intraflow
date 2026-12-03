@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import axios from 'axios'
-import { Bot, Loader2 } from 'lucide-react'
+import { Bot, Loader2, Sparkles } from 'lucide-react'
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -49,43 +50,105 @@ export default function AgentsPage() {
     }
   }
 
+  const enabledCount = agents.filter((a) => a.enabled).length
+
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Agents</h1>
-        <p className="mt-1 text-sm text-gray-600 sm:text-base">
-          These assistants answer WhatsApp messages when no workflow is running. Turn off any you do not want for this workspace.
-        </p>
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
+            Specialist Assistants
+          </p>
+          <h1 className="mt-0.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            AI Agents
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Fallback specialists that handle WhatsApp messages when no workflow is matched.
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
+          {!loading && (
+            <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700">
+              {enabledCount} of {agents.length} active
+            </span>
+          )}
+          <Link
+            href="/dashboard/ai"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 transition"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+            Test in AI Chat
+          </Link>
+        </div>
       </div>
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-      {notice && <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{notice}</div>}
-      {loading && <p className="text-gray-600">Loading agents…</p>}
-      <div className="grid gap-4">
-        {agents.map((agent) => (
-          <article key={agent.id} className="flex items-center justify-between gap-4 rounded-xl border bg-white p-4 sm:p-5">
-            <div className="flex items-start gap-3">
-              <div className="rounded-lg bg-blue-100 p-2">
-                <Bot className="h-5 w-5 text-blue-700" />
-              </div>
-              <div>
-                <h2 className="font-semibold text-gray-900">{agent.name}</h2>
-                <p className="mt-1 text-sm text-gray-600">{agent.description}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => toggle(agent)}
-              disabled={busyId === agent.id}
-              className={`inline-flex min-h-11 min-w-[88px] items-center justify-center rounded-full px-4 text-sm font-semibold ${
-                agent.enabled ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'
-              }`}
-              aria-pressed={agent.enabled}
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {notice}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white p-5" />
+          ))}
+        </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {agents.map((agent) => (
+            <article
+              key={agent.id}
+              className="flex items-start justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:border-slate-300"
             >
-              {busyId === agent.id ? <Loader2 className="h-4 w-4 animate-spin" /> : agent.enabled ? 'On' : 'Off'}
-            </button>
-          </article>
-        ))}
-      </div>
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div
+                  className={`rounded-xl p-2.5 shrink-0 ${
+                    agent.enabled ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-400'
+                  }`}
+                >
+                  <Bot className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-semibold text-slate-900 truncate">{agent.name}</h2>
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        agent.enabled ? 'bg-emerald-500' : 'bg-slate-300'
+                      }`}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500">{agent.description}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggle(agent)}
+                disabled={busyId === agent.id}
+                className={`inline-flex h-9 min-w-[76px] shrink-0 items-center justify-center rounded-xl px-3 text-xs font-semibold transition ${
+                  agent.enabled
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+                aria-pressed={agent.enabled}
+              >
+                {busyId === agent.id ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : agent.enabled ? (
+                  'Enabled'
+                ) : (
+                  'Disabled'
+                )}
+              </button>
+            </article>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

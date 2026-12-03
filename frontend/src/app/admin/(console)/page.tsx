@@ -76,10 +76,25 @@ export default function AdminOverviewPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold text-slate-900">Overview</h1>
-        <p className="mt-1 text-slate-600">Every client workspace, and whether the app is up.</p>
+    <div className="mx-auto max-w-6xl space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
+            Platform Console
+          </p>
+          <h1 className="mt-0.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            Overview
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Every client workspace, system health, and AI-captured feature requests.
+          </p>
+        </div>
+        <Link
+          href="/admin/clients"
+          className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 transition"
+        >
+          Manage Clients →
+        </Link>
       </div>
       {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

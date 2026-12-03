@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import axios from 'axios'
+import { KeyRound, Layers, Sparkles } from 'lucide-react'
 import { limitLabel, planLabel } from '@/lib/workspace'
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
@@ -61,7 +62,7 @@ export default function SettingsPage() {
           current_password: currentPassword || undefined,
           new_password: newPassword || undefined,
         },
-        { headers: headers() }
+        { headers: headers() },
       )
       setData(response.data)
       setCurrentPassword('')
@@ -79,78 +80,147 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="space-y-5 max-w-2xl">
+    <div className="mx-auto max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Settings</h1>
-        <p className="text-gray-600 mt-1 text-sm sm:text-base">Workspace name, your profile, and password.</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
+          Workspace Configuration
+        </p>
+        <h1 className="mt-0.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          Settings
+        </h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Manage your business context, plan quotas, profile, and password.
+        </p>
       </div>
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-      {notice && <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{notice}</div>}
-      {!data && !error && <p className="text-gray-600">Loading settings…</p>}
-      {data && (
-        <div className="bg-white rounded-xl border shadow-sm p-4 sm:p-5">
-          <h2 className="font-semibold text-gray-900">Workspace context</h2>
-          {data.workspace.use_case_name ? (
-            <>
-              <p className="mt-2 text-sm text-gray-900">{data.workspace.use_case_name} · {data.workspace.tone}</p>
-              <p className="mt-1 text-sm text-gray-600">{data.workspace.business_description}</p>
-            </>
-          ) : (
-            <p className="mt-2 text-sm text-gray-600">No use case yet. The parent agent has no business context.</p>
-          )}
-          <Link href="/onboarding" className="mt-3 inline-flex min-h-11 items-center text-sm font-medium text-blue-700">
-            {data.workspace.use_case_name ? 'Change use case' : 'Choose a use case'}
-          </Link>
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
         </div>
       )}
+      {notice && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {notice}
+        </div>
+      )}
+      {!data && !error && <p className="text-sm text-slate-500">Loading settings…</p>}
+
       {data && (
-        <form onSubmit={save} className="bg-white rounded-xl border shadow-sm p-4 sm:p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-            <p className="rounded-lg bg-gray-50 px-3 py-2 text-gray-700">Plan <span className="block font-semibold text-gray-900">{planLabel(data.workspace)}</span></p>
-            <p className="rounded-lg bg-gray-50 px-3 py-2 text-gray-700">Workflows <span className="block font-semibold text-gray-900">{limitLabel(data.workspace.max_workflows)}</span></p>
-            <p className="rounded-lg bg-gray-50 px-3 py-2 text-gray-700">Messages / month <span className="block font-semibold text-gray-900">{limitLabel(data.workspace.max_messages_per_month)}</span></p>
+        <div className="grid gap-6 md:grid-cols-3">
+          {/* Left: Context & Quotas */}
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Layers className="h-4 w-4 text-emerald-600" />
+                Plan &amp; Quotas
+              </div>
+              <div className="space-y-2 text-xs">
+                <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2">
+                  <span className="text-slate-500">Plan</span>
+                  <span className="font-semibold text-slate-900">{planLabel(data.workspace)}</span>
+                </div>
+                <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2">
+                  <span className="text-slate-500">Workflows</span>
+                  <span className="font-semibold text-slate-900">{limitLabel(data.workspace.max_workflows)}</span>
+                </div>
+                <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2">
+                  <span className="text-slate-500">Messages / mo</span>
+                  <span className="font-semibold text-slate-900">{limitLabel(data.workspace.max_messages_per_month)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Sparkles className="h-4 w-4 text-emerald-600" />
+                Business Context
+              </div>
+              {data.workspace.use_case_name ? (
+                <>
+                  <p className="text-xs font-medium text-slate-800">
+                    {data.workspace.use_case_name} · {data.workspace.tone}
+                  </p>
+                  <p className="text-xs leading-relaxed text-slate-500">
+                    {data.workspace.business_description}
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  No use case configured yet.
+                </p>
+              )}
+              <Link
+                href="/onboarding"
+                className="inline-flex items-center pt-1 text-xs font-semibold text-emerald-700 hover:underline"
+              >
+                {data.workspace.use_case_name ? 'Update business context →' : 'Configure use case →'}
+              </Link>
+            </div>
           </div>
-          <label className="block text-sm text-gray-700">
-            Workspace name
-            <input
-              value={workspaceName}
-              onChange={(event) => setWorkspaceName(event.target.value)}
-              className="mt-1 w-full min-h-11 rounded-lg border px-3 text-gray-900"
-            />
-          </label>
-          <label className="block text-sm text-gray-700">
-            Your name
-            <input
-              value={fullName}
-              onChange={(event) => setFullName(event.target.value)}
-              className="mt-1 w-full min-h-11 rounded-lg border px-3 text-gray-900"
-            />
-          </label>
-          <p className="text-sm text-gray-600">Email {data.profile.email} · {data.profile.role}</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="password"
-              value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
-              placeholder="Current password"
-              className="min-h-11 rounded-lg border px-3 text-sm text-gray-900"
-            />
-            <input
-              type="password"
-              value={newPassword}
-              onChange={(event) => setNewPassword(event.target.value)}
-              placeholder="New password"
-              className="min-h-11 rounded-lg border px-3 text-sm text-gray-900"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={busy}
-            className="min-h-11 rounded-lg bg-gray-900 px-4 text-sm font-medium text-white disabled:bg-gray-300"
+
+          {/* Right: Profile & Security Form */}
+          <form
+            onSubmit={save}
+            className="md:col-span-2 rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4"
           >
-            {busy ? 'Saving…' : 'Save settings'}
-          </button>
-        </form>
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <KeyRound className="h-4 w-4 text-emerald-600" />
+              Profile &amp; Security
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block text-xs font-medium text-slate-600">
+                Workspace Name
+                <input
+                  value={workspaceName}
+                  onChange={(event) => setWorkspaceName(event.target.value)}
+                  className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                />
+              </label>
+              <label className="block text-xs font-medium text-slate-600">
+                Your Name
+                <input
+                  value={fullName}
+                  onChange={(event) => setFullName(event.target.value)}
+                  className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+              Signed in as <span className="font-semibold text-slate-900">{data.profile.email}</span> ·{' '}
+              <span className="capitalize">{data.profile.role}</span>
+            </div>
+
+            <div className="border-t border-slate-100 pt-4 space-y-3">
+              <p className="text-xs font-semibold text-slate-700">Change Password (optional)</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  placeholder="Current password"
+                  className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                />
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  placeholder="New password"
+                  className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="h-10 rounded-xl bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-800 disabled:bg-slate-300 transition"
+            >
+              {busy ? 'Saving…' : 'Save Settings'}
+            </button>
+          </form>
+        </div>
       )}
     </div>
   )

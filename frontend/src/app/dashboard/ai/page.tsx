@@ -7,6 +7,8 @@ import {
   ArrowUp,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FlaskConical,
   GitBranch,
   Globe,
@@ -81,6 +83,8 @@ interface ChatMessage {
   workflow?: WorkflowResult
   feature_request?: { id: string; feasible: boolean; proposed_solution: string; status: string }
   test_report?: TestReport
+  langgraph_trace?: { node: string; status: string; detail: string }[]
+  rules_applied?: string[]
 }
 
 const STARTER_PROMPTS = [
@@ -100,6 +104,7 @@ export default function AIChatWorkspacePage() {
   const [loading, setLoading] = useState(false)
   const [liveSteps, setLiveSteps] = useState<LiveStep[]>([])
   const [loadingSessions, setLoadingSessions] = useState(true)
+  const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({})
   const [error, setError] = useState('')
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
@@ -381,43 +386,8 @@ export default function AIChatWorkspacePage() {
                     <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
                       <Sparkles className="h-4 w-4" />
                     </div>
-                    <div className="min-w-0 flex-1 space-y-3 rounded-2xl border border-gray-200 bg-gray-50/70 p-4 text-sm text-gray-800">
-                      {/* Metadata & Execute Live */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {m.intent && (
-                            <span className="rounded bg-gray-900 px-2 py-0.5 text-xs font-medium text-white">
-                              {m.intent}
-                            </span>
-                          )}
-                          {typeof m.workflows_checked === 'number' && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-2 py-0.5 text-xs text-gray-600">
-                              <GitBranch className="h-3 w-3" />
-                              {m.workflows_checked} workflows checked
-                            </span>
-                          )}
-                          {(!m.conflicts || m.conflicts.length === 0) && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                              <ShieldCheck className="h-3 w-3" />
-                              No clashes
-                            </span>
-                          )}
-                        </div>
-                        {m.steps?.some((s) => s.status === 'preview') &&
-                          !m.conflicts?.some((c) => c.severity === 'error') &&
-                          idx > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => sendMessage(messages[idx - 1]?.content, true)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700"
-                            >
-                              <Play className="h-3 w-3" />
-                              Execute Live
-                            </button>
-                          )}
-                      </div>
-
-                      {/* Conflicts */}
+                    <div className="min-w-0 flex-1 space-y-3 rounded-2xl border border-gray-200 bg-white p-4 text-sm text-gray-800 shadow-sm">
+                      {/* Conflicts (always visible if any) */}
                       {m.conflicts && m.conflicts.length > 0 && (
                         <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                           <div className="flex items-center gap-1.5 font-semibold">
@@ -436,26 +406,17 @@ export default function AIChatWorkspacePage() {
                         </div>
                       )}
 
-                      {/* Reply */}
-                      <div className="rounded-xl border border-gray-200 bg-white p-3.5 whitespace-pre-wrap leading-relaxed">
-                        {m.content.replace(/```json[\s\S]*?```/g, '').trim()}
+                      {/* Human-Readable Reply First */}
+                      <div className="whitespace-pre-wrap leading-relaxed text-gray-900">
+                        {m.content
+                          .replace(/⚠️ Pre-Implementation Conflict & Problem Check:[\s\S]*?(?:\n\n|$)/g, '')
+                          .replace(/```json[\s\S]*?```/g, '')
+                          .trim()}
                       </div>
 
-                      {/* Meta Plan */}
-                      {m.plan && (
-                        <div className="rounded-xl border border-sky-200 bg-white p-3 text-xs space-y-1">
-                          <div className="flex items-center gap-2 font-semibold text-sky-900">
-                            <Globe className="h-3.5 w-3.5 text-sky-600" />
-                            <span>{m.plan.method}</span>
-                            <code className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-800">{m.plan.path}</code>
-                          </div>
-                          {m.plan.summary && <p className="text-gray-600">{m.plan.summary}</p>}
-                        </div>
-                      )}
-
-                      {/* Group Rule */}
+                      {/* Key Actionable Cards (Group / Workflow / Feature Request) */}
                       {m.rule && (
-                        <div className="rounded-xl border border-emerald-200 bg-white p-3 text-xs space-y-1">
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 text-xs space-y-1">
                           <div className="flex items-center gap-2 font-semibold text-emerald-900">
                             <Users className="h-3.5 w-3.5 text-emerald-600" />
                             <span>{m.rule.group_name}</span>
@@ -469,9 +430,8 @@ export default function AIChatWorkspacePage() {
                         </div>
                       )}
 
-                      {/* Feature Request */}
                       {m.feature_request && (
-                        <div className="rounded-xl border border-violet-200 bg-white p-3 text-xs space-y-1">
+                        <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3 text-xs space-y-1">
                           <div className="flex items-center gap-1.5 font-semibold text-violet-900">
                             <Lightbulb className="h-3.5 w-3.5 text-violet-600" />
                             Logged Feature Request ({m.feature_request.status})
@@ -480,9 +440,8 @@ export default function AIChatWorkspacePage() {
                         </div>
                       )}
 
-                      {/* Created Workflow Card */}
                       {m.workflow && (
-                        <div className="rounded-xl border border-emerald-200 bg-white p-3 text-xs space-y-2">
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 text-xs space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 font-semibold text-emerald-950">
                               <WorkflowIcon className="h-4 w-4 text-emerald-600" />
@@ -491,10 +450,7 @@ export default function AIChatWorkspacePage() {
                                 {m.workflow.status}
                               </span>
                             </div>
-                            <Link
-                              href="/dashboard/workflows"
-                              className="font-medium text-emerald-700 hover:underline"
-                            >
+                            <Link href="/dashboard/workflows" className="font-medium text-emerald-700 hover:underline">
                               Open Workflows →
                             </Link>
                           </div>
@@ -503,7 +459,7 @@ export default function AIChatWorkspacePage() {
                               {m.workflow.definition.nodes.map((n, nIdx) => (
                                 <span
                                   key={n.id || nIdx}
-                                  className="rounded-md border border-gray-200 bg-gray-50 px-2 py-0.5 text-[11px] text-gray-700"
+                                  className="rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[11px] text-gray-700"
                                 >
                                   {nIdx + 1}. {n.data?.label || n.type} ({n.type})
                                 </span>
@@ -513,68 +469,152 @@ export default function AIChatWorkspacePage() {
                         </div>
                       )}
 
-                      {/* Result JSON */}
-                      {m.result !== undefined && m.result !== null && (
-                        <pre className="max-h-56 overflow-auto rounded-xl bg-slate-900 p-3 text-xs text-slate-100">
-                          {JSON.stringify(m.result, null, 2)}
-                        </pre>
-                      )}
+                      {/* Compact Footer + Expandable Technical Details */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedDetails((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
+                          }
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-gray-900 transition"
+                        >
+                          {expandedDetails[m.id] ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {expandedDetails[m.id] ? 'Hide' : 'Show'} steps, API details &amp; AI tests
+                            {m.test_report ? ` (${m.test_report.passed}/${m.test_report.total} passed)` : ''}
+                          </span>
+                        </button>
 
-                      {/* Steps Done */}
-                      {m.steps && m.steps.length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                            Steps Done
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {m.steps.map((s, sIdx) => (
-                              <span
-                                key={sIdx}
-                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                                  s.status === 'ok'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : s.status === 'preview'
-                                      ? 'bg-sky-100 text-sky-800'
-                                      : 'bg-rose-100 text-rose-800'
-                                }`}
-                              >
-                                <CheckCircle2 className="h-3 w-3" />
-                                {s.step}: {s.status}
+                        {m.steps?.some((s) => s.status === 'preview') &&
+                          !m.conflicts?.some((c) => c.severity === 'error') &&
+                          idx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => sendMessage(messages[idx - 1]?.content, true)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700"
+                            >
+                              <Play className="h-3 w-3" />
+                              Execute Live
+                            </button>
+                          )}
+                      </div>
+
+                      {expandedDetails[m.id] && (
+                        <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50/70 p-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {m.intent && (
+                              <span className="rounded bg-gray-900 px-2 py-0.5 text-xs font-medium text-white">
+                                {m.intent}
                               </span>
-                            ))}
+                            )}
+                            {typeof m.workflows_checked === 'number' && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-2 py-0.5 text-xs text-gray-600">
+                                <GitBranch className="h-3 w-3" />
+                                {m.workflows_checked} workflows checked
+                              </span>
+                            )}
+                            {(!m.conflicts || m.conflicts.length === 0) && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                                <ShieldCheck className="h-3 w-3" />
+                                No clashes
+                              </span>
+                            )}
                           </div>
-                        </div>
-                      )}
 
-                      {/* AI Self-Test Report */}
-                      {m.test_report && (
-                        <div className="rounded-xl border border-indigo-200 bg-white p-3 text-xs space-y-1.5">
-                          <div className="flex items-center justify-between font-semibold text-indigo-950">
-                            <span className="inline-flex items-center gap-1.5">
-                              <FlaskConical className="h-3.5 w-3.5 text-indigo-600" />
-                              AI Self-Test Verification
-                            </span>
-                            <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-indigo-800">
-                              {m.test_report.passed}/{m.test_report.total} passed
-                            </span>
-                          </div>
-                          <div className="space-y-1">
-                            {m.test_report.checks.map((chk, chkIdx) => (
-                              <div key={chkIdx} className="flex items-start gap-2 rounded bg-gray-50 px-2 py-1">
-                                {chk.status === 'pass' ? (
-                                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                                ) : chk.status === 'warn' ? (
-                                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-                                ) : (
-                                  <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
-                                )}
-                                <div>
-                                  <span className="font-semibold text-gray-800">{chk.name}:</span>{' '}
-                                  <span className="text-gray-600">{chk.detail}</span>
-                                </div>
+                          {m.plan && (
+                            <div className="rounded-lg border border-sky-200 bg-white p-2.5 text-xs space-y-1">
+                              <div className="flex items-center gap-2 font-semibold text-sky-900">
+                                <Globe className="h-3.5 w-3.5 text-sky-600" />
+                                <span>{m.plan.method}</span>
+                                <code className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-800">{m.plan.path}</code>
                               </div>
-                            ))}
-                          </div>
+                              {m.plan.summary && <p className="text-gray-600">{m.plan.summary}</p>}
+                            </div>
+                          )}
+
+                          {m.result !== undefined && m.result !== null && (
+                            <pre className="max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">
+                              {JSON.stringify(m.result, null, 2)}
+                            </pre>
+                          )}
+
+                          {m.steps && m.steps.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                                Steps Done
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {m.steps.map((s, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                                      s.status === 'ok'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : s.status === 'preview'
+                                          ? 'bg-sky-100 text-sky-800'
+                                          : 'bg-rose-100 text-rose-800'
+                                    }`}
+                                  >
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    {s.step}: {s.status}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {m.langgraph_trace && m.langgraph_trace.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                                LangGraph Execution Path &amp; System Rules
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                {m.langgraph_trace.map((gt, gtIdx) => (
+                                  <span
+                                    key={gtIdx}
+                                    className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-slate-700"
+                                  >
+                                    {gtIdx + 1}. <strong>{gt.node}</strong> ({gt.detail})
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {m.test_report && (
+                            <div className="rounded-lg border border-indigo-200 bg-white p-2.5 text-xs space-y-1.5">
+                              <div className="flex items-center justify-between font-semibold text-indigo-950">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <FlaskConical className="h-3.5 w-3.5 text-indigo-600" />
+                                  AI Self-Test Verification
+                                </span>
+                                <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-indigo-800">
+                                  {m.test_report.passed}/{m.test_report.total} passed
+                                </span>
+                              </div>
+                              <div className="space-y-1">
+                                {m.test_report.checks.map((chk, chkIdx) => (
+                                  <div key={chkIdx} className="flex items-start gap-2 rounded bg-gray-50 px-2 py-1">
+                                    {chk.status === 'pass' ? (
+                                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                    ) : chk.status === 'warn' ? (
+                                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                                    ) : (
+                                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                                    )}
+                                    <div>
+                                      <span className="font-semibold text-gray-800">{chk.name}:</span>{' '}
+                                      <span className="text-gray-600">{chk.detail}</span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

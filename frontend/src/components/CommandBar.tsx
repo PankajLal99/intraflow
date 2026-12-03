@@ -156,7 +156,10 @@ export default function CommandBar() {
   const hasBlockingError = Boolean(result?.conflicts?.some((c) => c.severity === 'error'))
   const wasPreview = Boolean(result?.steps?.some((s) => s.status === 'preview'))
   const cleanReply = result?.reply
-    ? result.reply.replace(/```json[\s\S]*?```/g, '').trim()
+    ? result.reply
+        .replace(/⚠️ Pre-Implementation Conflict & Problem Check:[\s\S]*?(?:\n\n|$)/g, '')
+        .replace(/```json[\s\S]*?```/g, '')
+        .trim()
     : ''
 
   return (
