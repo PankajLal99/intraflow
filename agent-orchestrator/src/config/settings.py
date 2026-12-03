@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     META_WHATSAPP_PHONE_NUMBER_ID: str = os.getenv("META_WHATSAPP_PHONE_NUMBER_ID", "")
     META_WABA_ID: str = os.getenv("META_WABA_ID", "")
     META_WHATSAPP_VERIFY_TOKEN: str = os.getenv("META_WHATSAPP_VERIFY_TOKEN", "intraflow-meta-verify")
-    META_WHATSAPP_API_VERSION: str = os.getenv("META_WHATSAPP_API_VERSION", "v21.0")
+    META_WHATSAPP_API_VERSION: str = os.getenv("META_WHATSAPP_API_VERSION", "v23.0")
     
     # LLM Configuration
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")

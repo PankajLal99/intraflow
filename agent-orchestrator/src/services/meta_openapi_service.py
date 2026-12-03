@@ -21,8 +21,11 @@ def search_meta_openapi(query: str = "", limit: int = 12) -> List[Dict[str, Any]
     spec = _load_spec()
     paths = spec.get("paths") or {}
     q = (query or "").strip().lower()
-    tokens = [t for t in q.split() if len(t) >= 2]
-    matches: List[Dict[str, Any]] = []
+    stop_words = {"my", "the", "for", "and", "with", "this", "that", "from", "whatsapp", "list", "show", "get", "check", "all"}
+    raw_tokens = [t for t in q.split() if len(t) >= 2]
+    tokens = [t for t in raw_tokens if t not in stop_words] or raw_tokens
+    cap = max(1, min(limit, 30))
+    scored: List[tuple[int, Dict[str, Any]]] = []
 
     for path, methods in paths.items():
         if not isinstance(methods, dict):
@@ -34,20 +37,23 @@ def search_meta_openapi(query: str = "", limit: int = 12) -> List[Dict[str, Any]
             desc = str(op.get("description") or "")
             tags = [str(t) for t in (op.get("tags") or [])]
             hay = f"{path} {method} {summary} {desc} {' '.join(tags)}".lower()
-            if tokens and not all(tok in hay for tok in tokens):
+            hits = sum(1 for tok in tokens if tok in hay) if tokens else 1
+            if tokens and hits == 0:
                 continue
             params = [
                 {"name": p.get("name"), "in": p.get("in"), "required": bool(p.get("required"))}
                 for p in (op.get("parameters") or [])
                 if isinstance(p, dict)
             ]
-            matches.append({
-                "method": method.upper(),
-                "path": path,
-                "summary": summary[:180],
-                "tags": tags,
-                "parameters": params[:10],
-            })
-            if len(matches) >= max(1, min(limit, 30)):
-                return matches
-    return matches
+            scored.append((
+                hits,
+                {
+                    "method": method.upper(),
+                    "path": path,
+                    "summary": summary[:180],
+                    "tags": tags,
+                    "parameters": params[:10],
+                },
+            ))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [item[1] for item in scored[:cap]]

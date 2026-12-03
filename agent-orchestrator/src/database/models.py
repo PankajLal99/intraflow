@@ -238,3 +238,52 @@ class UsageRecord(Base):
     llm_tokens_used = Column(Integer, default=0)
     workflow_executions = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class FeatureRequest(Base):
+    __tablename__ = "feature_requests"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_email = Column(String(255), nullable=False, default="")
+    prompt = Column(Text, nullable=False)
+    feasible = Column(Boolean, nullable=False, default=True)
+    proposed_solution = Column(Text, nullable=False)
+    status = Column(String(32), nullable=False, default="pending")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    tenant = relationship("Tenant")
+
+
+class AICommandSession(Base):
+    __tablename__ = "ai_command_sessions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_email = Column(String(255), nullable=False, default="")
+    title = Column(String(255), nullable=False, default="New AI Session")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    messages = relationship(
+        "AICommandMessage",
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="AICommandMessage.created_at",
+    )
+
+
+class AICommandMessage(Base):
+    __tablename__ = "ai_command_messages"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    session_id = Column(UUID(as_uuid=True), ForeignKey("ai_command_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String(20), nullable=False)  # user | assistant
+    content = Column(Text, nullable=False)
+    intent = Column(String(64), nullable=True)
+    payload = Column(JSONB, nullable=False, default=dict)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    session = relationship("AICommandSession", back_populates="messages")

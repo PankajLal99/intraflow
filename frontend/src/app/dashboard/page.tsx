@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import axios from 'axios'
 import { Activity, MessageCircle, Users, Workflow } from 'lucide-react'
+import CommandBar from '@/components/CommandBar'
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -37,6 +38,7 @@ export default function DashboardPage() {
         <h1 className="text-3xl font-bold text-gray-900">{workspace || 'Dashboard'}</h1>
         <p className="mt-1 text-gray-600">Your workspace. Counts come from your workflows and conversations.</p>
       </div>
+      <CommandBar />
       {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
       {!data && !error && <p className="text-gray-600">Loading your workspace…</p>}
       {data && (

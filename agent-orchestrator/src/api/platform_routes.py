@@ -5,7 +5,7 @@ from typing import Dict
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from src.config.settings import settings
 from src.database.connection import get_db
 from src.database.models import (
     Conversation,
+    FeatureRequest,
     Message,
     PlatformAdmin,
     Tenant,
@@ -281,3 +282,84 @@ async def enter_client_workspace(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This client has no users.")
     token = _token_for(owner, tenant, impersonated_by=admin["admin_id"])
     return _auth_payload(owner, tenant, token, impersonated_by=admin["admin_id"])
+
+
+
+class FeatureRequestStatusUpdate(BaseModel):
+    status: str = Field(..., min_length=2, max_length=32)
+
+
+@router.get("/feature-requests")
+async def list_feature_requests(
+    _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """List all unimplemented user chat requests and AI-proposed solutions across workspaces."""
+    rows = (
+        await db.execute(
+            select(FeatureRequest, Tenant)
+            .join(Tenant, FeatureRequest.tenant_id == Tenant.id)
+            .order_by(FeatureRequest.created_at.desc())
+        )
+    ).all()
+    items = [
+        {
+            "id": str(fr.id),
+            "tenant_id": str(tenant.id),
+            "tenant_name": tenant.name,
+            "tenant_slug": tenant.slug,
+            "user_email": fr.user_email,
+            "prompt": fr.prompt,
+            "feasible": fr.feasible,
+            "proposed_solution": fr.proposed_solution,
+            "status": fr.status,
+            "created_at": fr.created_at.isoformat() if fr.created_at else "",
+        }
+        for fr, tenant in rows
+    ]
+    return {"items": items}
+
+
+@router.patch("/feature-requests/{tenant_id}/{request_id}")
+async def update_feature_request_status(
+    tenant_id: UUID,
+    request_id: str,
+    body: FeatureRequestStatusUpdate,
+    _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update a logged feature request status (pending, planned, implemented, dismissed)."""
+    allowed = {"pending", "planned", "implemented", "dismissed"}
+    new_status = body.status.strip().lower()
+    if new_status not in allowed:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid status.")
+    try:
+        req_uuid = UUID(request_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid request ID.")
+    fr = (
+        await db.execute(
+            select(FeatureRequest).where(
+                FeatureRequest.id == req_uuid,
+                FeatureRequest.tenant_id == tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if fr is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feature request not found.")
+    fr.status = new_status
+    await db.commit()
+    await db.refresh(fr)
+    tenant = await _load_client(db, tenant_id)
+    return {
+        "id": str(fr.id),
+        "tenant_id": str(fr.tenant_id),
+        "tenant_name": tenant.name,
+        "tenant_slug": tenant.slug,
+        "user_email": fr.user_email,
+        "prompt": fr.prompt,
+        "feasible": fr.feasible,
+        "proposed_solution": fr.proposed_solution,
+        "status": fr.status,
+        "created_at": fr.created_at.isoformat() if fr.created_at else "",
+    }

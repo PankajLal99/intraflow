@@ -16,10 +16,25 @@ interface Overview {
 
 const PLAN_ORDER = ['free', 'starter', 'business', 'enterprise']
 
+interface FeatureRequestItem {
+  id: string
+  tenant_id: string
+  tenant_name: string
+  tenant_slug: string
+  user_email: string
+  prompt: string
+  feasible: boolean
+  proposed_solution: string
+  status: string
+  created_at: string
+}
+
 export default function AdminOverviewPage() {
   const [data, setData] = useState<Overview | null>(null)
   const [health, setHealth] = useState('checking')
   const [error, setError] = useState('')
+  const [featureRequests, setFeatureRequests] = useState<FeatureRequestItem[]>([])
+  const [updatingId, setUpdatingId] = useState<string | null>(null)
 
   useEffect(() => {
     const headers = { Authorization: `Bearer ${localStorage.getItem('platform_token')}` }
@@ -28,10 +43,37 @@ export default function AdminOverviewPage() {
       .then((response) => setData(response.data))
       .catch(() => setError('Could not load the client overview.'))
     axios
+      .get(`${API}/api/v1/platform/feature-requests`, { headers })
+      .then((response) => setFeatureRequests(response.data?.items || []))
+      .catch(() => {})
+    axios
       .get(`${API}/health`)
       .then((response) => setHealth(response.data?.status === 'healthy' ? 'healthy' : 'unhealthy'))
       .catch(() => setHealth('unreachable'))
   }, [])
+
+  const updateRequestStatus = async (tenantId: string, requestId: string, status: string) => {
+    setUpdatingId(requestId)
+    try {
+      const headers = { Authorization: `Bearer ${localStorage.getItem('platform_token')}` }
+      const response = await axios.patch(
+        `${API}/api/v1/platform/feature-requests/${tenantId}/${requestId}`,
+        { status },
+        { headers }
+      )
+      setFeatureRequests((prev) =>
+        prev.map((item) =>
+          item.id === requestId && item.tenant_id === tenantId
+            ? { ...item, status: response.data?.status || status }
+            : item
+        )
+      )
+    } catch {
+      // ignore transient error
+    } finally {
+      setUpdatingId(null)
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -89,6 +131,85 @@ export default function AdminOverviewPage() {
           </section>
         </div>
       )}
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-semibold text-slate-900">User Feature Requests &amp; Proposed Solutions</h2>
+            <p className="text-xs text-slate-500">
+              Unimplemented requests captured from the AI Command Bar with feasibility and AI-proposed implementation plans.
+            </p>
+          </div>
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
+            {featureRequests.length} {featureRequests.length === 1 ? 'request' : 'requests'}
+          </span>
+        </div>
+
+        {featureRequests.length === 0 ? (
+          <p className="mt-4 text-sm text-slate-500">
+            No unimplemented feature requests logged yet.
+          </p>
+        ) : (
+          <div className="mt-4 space-y-3">
+            {featureRequests.map((req) => (
+              <div
+                key={`${req.tenant_id}-${req.id}`}
+                className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                    <span className="font-semibold text-slate-900">{req.tenant_name}</span>
+                    <span>({req.user_email || 'unknown user'})</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-medium ${
+                        req.feasible
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {req.feasible ? 'Feasible' : 'Needs Review'}
+                    </span>
+                    <span className="rounded-full bg-blue-100 px-2 py-0.5 font-medium capitalize text-blue-800">
+                      {req.status}
+                    </span>
+                  </div>
+                  <span className="text-xs text-slate-400">
+                    {req.created_at ? new Date(req.created_at).toLocaleString() : ''}
+                  </span>
+                </div>
+
+                <div className="text-sm text-slate-900">
+                  <span className="font-medium text-slate-700">User Chat Request: </span>
+                  &ldquo;{req.prompt}&rdquo;
+                </div>
+
+                <div className="rounded-md border border-slate-200 bg-white p-3 text-xs text-slate-700 whitespace-pre-wrap">
+                  <span className="font-semibold text-slate-900">Proposed Solution: </span>
+                  {req.proposed_solution}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {(['planned', 'implemented', 'dismissed'] as const).map((statusOption) => (
+                    <button
+                      key={statusOption}
+                      type="button"
+                      disabled={updatingId === req.id || req.status === statusOption}
+                      onClick={() => updateRequestStatus(req.tenant_id, req.id, statusOption)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize border transition-colors ${
+                        req.status === statusOption
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                      } disabled:opacity-50`}
+                    >
+                      {statusOption}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   )
 }
