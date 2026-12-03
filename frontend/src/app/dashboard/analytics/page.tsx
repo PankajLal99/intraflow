@@ -14,6 +14,24 @@ interface SummaryData {
   conversations: { total: number; steered: number; completed: number }
   messages: { inbound: number; outbound: number }
   by_workflow: { name: string; count: number }[]
+  guardrails?: { total_blocked: number; by_reason: Record<string, number> }
+  ai_workspace?: {
+    sessions: number
+    commands: number
+    self_tests_passed: number
+    self_tests_total: number
+    pass_rate_pct: number
+    feature_requests: { total: number; pending: number; planned: number; implemented: number }
+  }
+  executions_summary?: {
+    total: number
+    completed: number
+    paused: number
+    blocked: number
+    failed: number
+    templates_dispatched: number
+    avg_duration_ms: number
+  }
 }
 
 interface AgentMetric {
@@ -93,7 +111,7 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true)
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [error, setError] = useState('')
-  const [simInput, setSimInput] = useState('Do you have Apple MacBook in stock?')
+  const [simInput, setSimInput] = useState('Do you have iPhone 15 display in stock?')
   const [simBusy, setSimBusy] = useState(false)
   const [activeStage, setActiveStage] = useState(5)
   const [selectedRunId, setSelectedRunId] = useState<string>('')
@@ -286,6 +304,63 @@ export default function AnalyticsPage() {
                   </span>
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* Guardrails, AI Self-Tests & Template Reuse Metrics */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                <span>Parent Layer &amp; Scope Guard</span>
+                <ShieldAlert className="h-4 w-4 text-amber-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-slate-900">
+                {summary?.guardrails?.total_blocked ?? summary?.conversations.steered ?? 0}
+                <span className="ml-1.5 text-xs font-normal text-slate-500">off-topic / unsafe blocked</span>
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                {Object.entries(summary?.guardrails?.by_reason || {}).length === 0 ? (
+                  <span className="text-emerald-700 font-medium">All recent traffic within business scope</span>
+                ) : (
+                  Object.entries(summary?.guardrails?.by_reason || {}).map(([k, v]) => (
+                    <span key={k} className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-amber-800">
+                      {k}: {v}
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                <span>AI Workspace &amp; Self-Tests</span>
+                <Brain className="h-4 w-4 text-indigo-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-slate-900">
+                {summary?.ai_workspace?.pass_rate_pct ?? 100}%
+                <span className="ml-1.5 text-xs font-normal text-slate-500">
+                  ({summary?.ai_workspace?.self_tests_passed ?? 0}/{summary?.ai_workspace?.self_tests_total ?? 0} checks)
+                </span>
+              </p>
+              <p className="mt-2 text-xs text-slate-500">
+                {summary?.ai_workspace?.sessions ?? 0} sessions · {summary?.ai_workspace?.commands ?? 0} commands ·{' '}
+                {summary?.ai_workspace?.feature_requests?.total ?? 0} feature requests
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                <span>Template &amp; Flow Execution Health</span>
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-slate-900">
+                {summary?.executions_summary?.templates_dispatched ?? 0}
+                <span className="ml-1.5 text-xs font-normal text-slate-500">templates dispatched</span>
+              </p>
+              <p className="mt-2 text-xs text-slate-500">
+                {summary?.executions_summary?.completed ?? 0} completed · {summary?.executions_summary?.paused ?? 0} waiting ·{' '}
+                avg {summary?.executions_summary?.avg_duration_ms ?? 0}ms
+              </p>
             </div>
           </div>
 

@@ -7,17 +7,33 @@ from pathlib import Path
 import httpx
 
 from src.agents.parent_agent import business_prompt
+from src.agents.scope_guard import evaluate_system_scope
 from src.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
 GUIDE = (Path(__file__).with_name("ai_guide.txt")).read_text()
-ALLOWED_TYPES = {"trigger", "message", "condition", "action", "agent", "api"}
+ALLOWED_TYPES = {"trigger", "message", "menu", "template", "condition", "action", "agent", "api", "mcp_tool"}
+PRESERVED_DATA_KEYS = (
+    "condition_mode",
+    "agent_type",
+    "api_id",
+    "api_url",
+    "api_key",
+    "tool_name",
+    "arguments",
+    "template_name",
+    "template_language",
+    "template_params",
+    "options",
+    "wait_for_reply",
+)
 
 
 def normalize_draft(payload: dict) -> dict:
-    """Keep only the graph shape the builder understands."""
-    raw_nodes = payload.get("nodes") or []
+    """Keep the graph shape and all executable node properties the runner understands."""
+    inner = payload.get("definition") if isinstance(payload.get("definition"), dict) else {}
+    raw_nodes = payload.get("nodes") or inner.get("nodes") or []
     if not isinstance(raw_nodes, list) or not raw_nodes:
         raise ValueError("The draft has no steps.")
 
@@ -29,15 +45,19 @@ def normalize_draft(payload: dict) -> dict:
         if node_type not in ALLOWED_TYPES:
             raise ValueError(f"Unknown step type: {node_type or 'blank'}")
         data = node.get("data") if isinstance(node.get("data"), dict) else {}
+        node_data = {
+            "label": str(data.get("label") or node_type),
+            "message": str(data.get("message") or ""),
+            "condition": str(data.get("condition") or ""),
+            "action": str(data.get("action") or ""),
+        }
+        for extra_key in PRESERVED_DATA_KEYS:
+            if extra_key in data and data[extra_key] is not None:
+                node_data[extra_key] = data[extra_key]
         nodes.append({
             "id": str(node.get("id") or f"step-{index + 1}"),
             "type": node_type,
-            "data": {
-                "label": str(data.get("label") or node_type),
-                "message": str(data.get("message") or ""),
-                "condition": str(data.get("condition") or ""),
-                "action": str(data.get("action") or ""),
-            },
+            "data": node_data,
         })
 
     if not any(node["type"] == "trigger" for node in nodes):
@@ -45,7 +65,8 @@ def normalize_draft(payload: dict) -> dict:
 
     known = {node["id"] for node in nodes}
     edges = []
-    for edge in payload.get("edges") or []:
+    raw_edges = payload.get("edges") or inner.get("edges") or []
+    for edge in raw_edges:
         if not isinstance(edge, dict):
             continue
         source = str(edge.get("source") or "")
@@ -68,6 +89,9 @@ def normalize_draft(payload: dict) -> dict:
 
 async def draft_workflow(prompt: str, business: dict | None = None) -> dict:
     """Ask the configured model for a workflow graph."""
+    scope_dec = evaluate_system_scope(prompt, business=business, mode="workspace")
+    if not scope_dec.allow:
+        raise ValueError(scope_dec.reply)
     api_key = settings.OPENROUTER_API_KEY or settings.OPENAI_API_KEY
     if not api_key:
         raise RuntimeError(
@@ -78,7 +102,7 @@ async def draft_workflow(prompt: str, business: dict | None = None) -> dict:
     body: dict = {
         "model": settings.LLM_MODEL or "openai/gpt-4o-mini",
         "temperature": 0.3,
-        "max_tokens": 1500,
+        "max_tokens": 3500,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": GUIDE + ("\n" + business_prompt(business) if business else "")},
@@ -108,7 +132,11 @@ async def draft_workflow(prompt: str, business: dict | None = None) -> dict:
             "Check your API key and LLM_MODEL in agent-orchestrator/.env."
         )
 
-    content = response.json()["choices"][0]["message"]["content"]
+    content = (response.json()["choices"][0]["message"].get("content") or "").strip()
+    if content.startswith("```"):
+        content = content.strip("`")
+        if content.lower().startswith("json"):
+            content = content[4:].strip()
     try:
         payload = json.loads(content)
     except json.JSONDecodeError as exc:

@@ -11,7 +11,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth.jwt import get_current_user
 from src.config.settings import settings
 from src.database.connection import get_db
-from src.database.models import Conversation, Message, User, WhatsAppSession, Workflow, WorkflowExecution, WorkflowStatus
+from src.database.models import (
+    AICommandMessage,
+    AICommandSession,
+    Conversation,
+    FeatureRequest,
+    Message,
+    User,
+    WhatsAppSession,
+    Workflow,
+    WorkflowExecution,
+    WorkflowStatus,
+)
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -39,12 +50,87 @@ async def workspace_analytics(
     )).scalars().all())
     steered = 0
     by_name: dict[str, int] = {}
+    blocked_reasons: dict[str, int] = {}
     for conversation in conversations:
         meta = conversation.extra_metadata or {}
         if meta.get("blocked"):
             steered += 1
+            reason_key = str(meta.get("reason") or "off_context")
+            blocked_reasons[reason_key] = blocked_reasons.get(reason_key, 0) + 1
         name = meta.get("workflow") or "No workflow"
         by_name[name] = by_name.get(name, 0) + 1
+
+    ai_sessions_count = int(
+        (
+            await db.execute(
+                select(func.count(AICommandSession.id)).where(AICommandSession.tenant_id == tenant_id)
+            )
+        ).scalar_one()
+    )
+    ai_msgs = list(
+        (
+            await db.execute(
+                select(AICommandMessage).where(
+                    AICommandMessage.tenant_id == tenant_id,
+                    AICommandMessage.role == "assistant",
+                )
+            )
+        ).scalars().all()
+    )
+    tests_passed = 0
+    tests_total = 0
+    for am in ai_msgs:
+        if am.intent == "out_of_scope":
+            blocked_reasons["off_scope_workspace"] = blocked_reasons.get("off_scope_workspace", 0) + 1
+        rep = (am.payload or {}).get("test_report") or {}
+        tests_passed += int(rep.get("passed") or 0)
+        tests_total += int(rep.get("total") or 0)
+
+    fr_rows = await db.execute(
+        select(FeatureRequest.status, func.count())
+        .where(FeatureRequest.tenant_id == tenant_id)
+        .group_by(FeatureRequest.status)
+    )
+    fr_counts: dict[str, int] = {"total": 0, "pending": 0, "planned": 0, "implemented": 0, "dismissed": 0}
+    for st_val, cnt in fr_rows.all():
+        k = str(st_val or "pending").lower()
+        fr_counts[k] = fr_counts.get(k, 0) + int(cnt)
+        fr_counts["total"] += int(cnt)
+
+    exec_all = list(
+        (
+            await db.execute(
+                select(WorkflowExecution).where(WorkflowExecution.tenant_id == tenant_id)
+            )
+        ).scalars().all()
+    )
+    exec_summary = {
+        "total": len(exec_all),
+        "completed": 0,
+        "paused": 0,
+        "blocked": 0,
+        "failed": 0,
+        "templates_dispatched": 0,
+        "avg_duration_ms": 0,
+    }
+    durations: list[int] = []
+    for ex in exec_all:
+        st = str(ex.status or "completed").lower()
+        if st == "blocked":
+            exec_summary["blocked"] += 1
+        elif st in {"failed", "error"}:
+            exec_summary["failed"] += 1
+        elif ex.current_node_id:
+            exec_summary["paused"] += 1
+        else:
+            exec_summary["completed"] += 1
+        for step in ex.execution_log or []:
+            if isinstance(step, dict) and (step.get("template_name") or step.get("type") == "template"):
+                exec_summary["templates_dispatched"] += 1
+        if ex.started_at and ex.completed_at:
+            durations.append(max(1, int((ex.completed_at - ex.started_at).total_seconds() * 1000)))
+    if durations:
+        exec_summary["avg_duration_ms"] = int(sum(durations) / len(durations))
 
     message_rows = await db.execute(
         select(Message.direction, func.count())
@@ -68,6 +154,19 @@ async def workspace_analytics(
             {"name": name, "count": count}
             for name, count in sorted(by_name.items(), key=lambda item: item[1], reverse=True)
         ],
+        "guardrails": {
+            "total_blocked": sum(blocked_reasons.values()) if blocked_reasons else steered,
+            "by_reason": blocked_reasons,
+        },
+        "ai_workspace": {
+            "sessions": ai_sessions_count,
+            "commands": len(ai_msgs),
+            "self_tests_passed": tests_passed,
+            "self_tests_total": tests_total,
+            "pass_rate_pct": round((tests_passed / tests_total) * 100, 1) if tests_total else 100.0,
+            "feature_requests": fr_counts,
+        },
+        "executions_summary": exec_summary,
     }
 
 

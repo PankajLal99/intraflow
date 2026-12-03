@@ -15,6 +15,12 @@ from src.config.settings import settings
 from src.agents.product_search import ProductSearchAgent
 from src.agents.order_management import OrderManagementAgent
 from src.agents.customer_support import CustomerSupportAgent
+from src.agents.scope_guard import (
+    apply_contact_and_template_rules,
+    default_scope_steer,
+    evaluate_system_scope,
+    sanitize_agent_output,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -122,10 +128,45 @@ Analyze the message and provide the intent, confidence (0-1), and appropriate ag
         """Process incoming message and route to appropriate agent"""
         
         try:
-            classification = await self.classify_intent(message)
+            ctx = dict(context or {})
+            business = dict(ctx.get("business") or {})
+            raw_msg = message
+            if "Customer question:" in message:
+                raw_msg = message.split("Customer question:", 1)[1].split("\n", 1)[0].strip()
+
+            scope_check = evaluate_system_scope(raw_msg, business=business, mode="customer")
+            if not scope_check.allow:
+                return {
+                    "success": False,
+                    "response": scope_check.reply,
+                    "agentType": "parent_guard",
+                    "intent": scope_check.reason,
+                    "confidence": 1.0,
+                    "nextAction": "redirect_to_scope",
+                    "metadata": {"blocked": True, "reason": scope_check.reason, "category": scope_check.category},
+                }
+
+            explicit_agent = str(ctx.get("agent_type") or "").lower()
+            if explicit_agent in ("product_search", "order_management", "customer_support"):
+                classification = IntentClassification(
+                    intent=explicit_agent,
+                    confidence=0.95,
+                    agent_type=explicit_agent,
+                )
+            elif self.llm is None:
+                low = raw_msg.lower()
+                if any(w in low for w in ("order", "track", "delivery", "cart", "cancel")):
+                    classification = IntentClassification(intent="order_management", confidence=0.8, agent_type="order_management")
+                elif any(w in low for w in ("price", "stock", "product", "buy", "display", "folder", "battery", "pcb")):
+                    classification = IntentClassification(intent="product_search", confidence=0.8, agent_type="product_search")
+                else:
+                    classification = IntentClassification(intent="customer_support", confidence=0.8, agent_type="customer_support")
+            else:
+                classification = await self.classify_intent(raw_msg)
+
             enabled = None
-            if context and isinstance(context.get("enabled_agents"), dict):
-                enabled = context["enabled_agents"]
+            if isinstance(ctx.get("enabled_agents"), dict):
+                enabled = ctx["enabled_agents"]
 
             agent_type = classification.agent_type
             if agent_type not in ("product_search", "order_management", "customer_support"):
@@ -165,16 +206,28 @@ Analyze the message and provide the intent, confidence (0-1), and appropriate ag
                     message, user_id, context
                 )
             
+            clean_reply, outer_sanitized = sanitize_agent_output(
+                agent_response or "",
+                business=business,
+                mode="customer",
+            )
+            inner_sanitized = (agent_response or "") == default_scope_steer(business, mode="customer")
+            was_sanitized = bool(outer_sanitized or inner_sanitized)
+            enriched = apply_contact_and_template_rules(raw_msg, clean_reply, business=business)
+
             return {
-                "success": True,
-                "response": agent_response,
+                "success": not was_sanitized,
+                "response": enriched["reply"],
                 "agentType": agent_type,
-                "intent": classification.intent,
+                "intent": "off_scope_code" if was_sanitized else classification.intent,
                 "confidence": classification.confidence,
                 "nextAction": "await_user_response",
                 "metadata": {
                     "llm_provider": settings.LLM_PROVIDER,
-                    "llm_model": settings.LLM_MODEL
+                    "llm_model": settings.LLM_MODEL,
+                    "sanitized": was_sanitized,
+                    "cta_buttons": enriched["cta_buttons"],
+                    "template_dispatch": enriched["template_dispatch"],
                 }
             }
             

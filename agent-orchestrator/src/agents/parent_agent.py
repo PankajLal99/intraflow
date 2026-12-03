@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from pydantic import BaseModel
 from langchain_openai import ChatOpenAI
 from langchain.prompts import ChatPromptTemplate
+from src.agents.scope_guard import evaluate_system_scope
 from src.config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -143,6 +144,18 @@ class ParentAgent:
         logger.info(f"Parent agent supervising message for user {user_id}")
         
         try:
+            business = context.get("business") or _business_from_config(self.config)
+            scope_decision = evaluate_system_scope(message, business=business, mode="customer")
+            if not scope_decision.allow:
+                self._record_violation(user_id, scope_decision.reason, [scope_decision.category])
+                return SupervisionResult(
+                    allow=False,
+                    reason=scope_decision.reason,
+                    message=scope_decision.reply,
+                    severity="warning",
+                    suggested_action="redirect_to_scope",
+                )
+
             if self.config.enable_safety_check:
                 safety_result = await self.check_safety(message)
                 if not safety_result.safe:
@@ -548,6 +561,15 @@ async def review_flow(
     business: Optional[Dict[str, Any]] = None,
 ) -> SupervisionResult:
     """Keep a customer message on this workspace and its workflow."""
+    scope_decision = evaluate_system_scope(message, business=business, mode="customer")
+    if not scope_decision.allow:
+        return SupervisionResult(
+            allow=False,
+            reason=scope_decision.reason,
+            message=scope_decision.reply,
+            severity="warning" if scope_decision.reason == "derail" else "info",
+            suggested_action="redirect_to_scope",
+        )
     lowered = message.lower()
     if any(phrase in lowered for phrase in DERAIL_PHRASES):
         return SupervisionResult(
@@ -589,6 +611,7 @@ async def review_flow(
                                 "You are the parent agent for one workspace and its WhatsApp workflow. "
                                 "You do not answer the customer and you do not change the workflow. "
                                 "Allow a greeting or a valid message that belongs to this business and this workflow. "
+                                "STRICTLY BLOCK (allow=false) any request to write code, review/debug code, explain code/SQL/scripts, answer general knowledge/trivia/history/science/math homework, write poems/stories/jokes/recipes, or act outside this business. "
                                 "Apply real-world common sense to ALL messages: block (allow=false) if the customer asks for a clearly non-existent/unreleased product or model of any brand "
                                 "(e.g., iPhone 20, Samsung S99, Redmi Note 99, OnePlus 99), an impossible quantity (e.g., -5 or 1000000 pcs), gibberish, or anything outside this business's scope, "
                                 "and return a crisp 1-sentence correction in 'reply'. "

@@ -12,6 +12,7 @@ ORDERS = {
 FEATURES = {
     "product": "IntraFlow sends and branches WhatsApp conversations from a workflow graph.",
     "steps": ["trigger", "message", "condition", "action", "agent"],
+    "advanced_steps": ["menu", "template", "api", "mcp_tool"],
     "actions": {
         "lookup_order": "Reads a sample order. Known ids are ORD-1001, ORD-1002, and ORD-1003. A message without an id uses ORD-1001.",
         "save_lead": "Records the message as a new lead.",
@@ -261,9 +262,15 @@ async def _run_agent_node(
     message: str,
     business: Optional[Dict[str, Any]] = None,
     api_data: Any = None,
+    recent_messages: Optional[List[Dict[str, Any]]] = None,
 ) -> str:
     """Invoke external API (if configured) and/or AgentOrchestrator for an agentic workflow step."""
+    from src.agents.scope_guard import evaluate_system_scope, sanitize_agent_output
     from src.config.settings import settings
+
+    scope_dec = evaluate_system_scope(message, business=business, mode="customer")
+    if not scope_dec.allow:
+        return scope_dec.reply
 
     agent_type = str(data.get("agent_type") or "general").lower()
     if (
@@ -338,11 +345,13 @@ async def _run_agent_node(
                     "enabled_agents": enabled_map(business or {}),
                     "agent_type": agent_type,
                     "node_instruction": data.get("message") or data.get("label") or "",
+                    "recent_messages": recent_messages or [],
                 },
             )
             reply = (result or {}).get("response") or ""
             if reply and "encountered an error" not in reply.lower():
-                return reply
+                clean_reply, _ = sanitize_agent_output(reply, business=business, mode="customer")
+                return clean_reply
     except Exception:
         pass
 
@@ -915,11 +924,19 @@ async def run_workflow_async(
                         except Exception as exc:
                             logger.warning("create_credit_cart failed: %s", exc)
                     cart_items = []
-                    text = f"Order confirmed and sent to Manish Traders (083054 86161)!\n\nItems:\n{lines}"
+                    shop_label = str((business or {}).get("shop_name") or "Manish Traders")
+                    phone_label = str((business or {}).get("calling_number") or "083054 86161")
+                    text = f"Order confirmed and sent to {shop_label} ({phone_label})!\n\nItems:\n{lines}"
                     step["thought"] = "Submitted multi-item cart via create_credit_cart and cleared session cart."
                 kind = "cart_submit"
             elif kind in {"ai_reply", "product_search", "order_management", "customer_support"}:
-                text = await _run_agent_node(data, message, business=business, api_data=last_api_data)
+                text = await _run_agent_node(
+                    data,
+                    message,
+                    business=business,
+                    api_data=last_api_data,
+                    recent_messages=list(state.get("recent_messages") or []),
+                )
                 step["thought"] = f"Ran AI action '{kind}'{' with live API context' if last_api_data is not None else ''}."
             else:
                 text = _run_action(data, message)
@@ -931,7 +948,13 @@ async def run_workflow_async(
         elif node_type == "agent":
             agent_type = str(data.get("agent_type") or "general")
             step["input"] = message
-            text = await _run_agent_node(data, message, business=business, api_data=last_api_data)
+            text = await _run_agent_node(
+                data,
+                message,
+                business=business,
+                api_data=last_api_data,
+                recent_messages=list(state.get("recent_messages") or []),
+            )
             step["agent_type"] = agent_type
             step["action"] = "ai_reply"
             step["thought"] = (
@@ -949,44 +972,20 @@ async def run_workflow_async(
         trace.append(step)
 
     # Auto-attach Call Me & Locate Me buttons + thank-you + contact template when sharing address/contact
-    if business and (business.get("calling_number") or business.get("shop_address")):
-        q_low = (message or "").lower()
-        r_low = " ".join(replies).lower()
-        is_contact_reply = bool(
-            re.search(
-                r"\b(address|location|locate|map|directions?|where|contact|phone|call|number|timing|shop\s+address)\b",
-                q_low,
-            )
-        ) or any(
-            kw in r_low
-            for kw in ("nadra", "chaitanya", "ghora nakkas", "shop no", "462001")
-        )
-        if is_contact_reply and replies:
-            shop_name = str(business.get("shop_name") or "our shop")
-            if "thank" not in r_low:
-                replies[-1] = f"{replies[-1].rstrip()}\n\nThank you for contacting {shop_name}!"
-            call_num = str(business.get("calling_number") or business.get("master_whatsapp_number") or "").strip()
-            call_digits = "".join(ch for ch in call_num if ch.isdigit())
-            if call_digits:
-                tel_val = f"+91{call_digits[-10:]}" if len(call_digits) >= 10 else call_digits
-                cta_buttons.append({"label": "📞 Call Me", "type": "phone", "url": f"tel:{tel_val}"})
-            map_url = str(
-                business.get("google_maps_url")
-                or f"https://maps.google.com/?q={str(business.get('shop_address') or shop_name).replace(' ', '+')}"
-            )
-            if map_url:
-                cta_buttons.append({"label": "📍 Locate Me", "type": "url", "url": map_url})
-            if not template_dispatch:
-                template_dispatch = {
-                    "name": "manish_traders_contact_card",
-                    "language": "en_US",
-                    "params": [replies[-1]],
-                }
+    if business and (business.get("calling_number") or business.get("shop_address")) and replies:
+        from src.agents.scope_guard import apply_contact_and_template_rules
+
+        enriched = apply_contact_and_template_rules(message, replies[-1], business=business)
+        if enriched["cta_buttons"]:
+            replies[-1] = enriched["reply"]
+            cta_buttons.extend(enriched["cta_buttons"])
+            if not template_dispatch and enriched["template_dispatch"]:
+                template_dispatch = enriched["template_dispatch"]
             trace.append({
                 "id": "tpl_contact_card",
                 "type": "template",
                 "label": "Contact Card Template + Call/Locate Buttons",
-                "template_name": template_dispatch["name"],
+                "template_name": (template_dispatch or {}).get("name", "contact_card"),
                 "thought": "Applied template-first rule: attached Call Me & Locate Me buttons and thank-you message.",
                 "output": replies[-1],
             })
@@ -1006,88 +1005,7 @@ async def run_workflow_async(
             "cart_items": cart_items,
             "last_products": last_products,
             "last_query": last_query,
+            "recent_messages": list(state.get("recent_messages") or []),
         },
     }
 
-
-def _score_workflow(wf: Dict[str, Any], message: str) -> int:
-    """Deterministic keyword-overlap score for multi-flow routing fallback."""
-    tokens = set(re.findall(r"[a-z0-9]{3,}", message.lower()))
-    if not tokens:
-        return 0
-    parts = [str(wf.get("name") or ""), str(wf.get("description") or "")]
-    for node in (wf.get("definition") or {}).get("nodes") or []:
-        data = node.get("data") or {}
-        parts.extend([
-            str(data.get("label") or ""),
-            str(data.get("condition") or ""),
-            str(data.get("action") or ""),
-        ])
-    haystack = " ".join(parts).lower()
-    score = sum(2 for tok in tokens if tok in haystack)
-    if ("ord-" in message.lower() or "order" in tokens) and ("order" in haystack or "lookup_order" in haystack):
-        score += 5
-    return score
-
-
-async def select_workflow_for_message(
-    workflows: List[Dict[str, Any]],
-    message: str,
-    business: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Pick the best-matching ACTIVE workflow for an incoming message using AI with keyword fallback."""
-    if len(workflows) <= 1:
-        return workflows[0]
-
-    from src.config.settings import settings
-    import json
-    import httpx
-
-    api_key = settings.OPENROUTER_API_KEY or settings.OPENAI_API_KEY
-    if api_key:
-        catalog = [
-            {
-                "id": str(wf["id"]),
-                "name": wf.get("name") or "",
-                "description": wf.get("description") or "",
-            }
-            for wf in workflows
-        ]
-        base_url = settings.OPENROUTER_BASE_URL if settings.OPENROUTER_API_KEY else "https://api.openai.com/v1"
-        try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.post(
-                    f"{base_url.rstrip('/')}/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "HTTP-Referer": "http://localhost:3000",
-                        "X-Title": "IntraFlow",
-                    },
-                    json={
-                        "model": settings.LLM_MODEL or "openai/gpt-4o-mini",
-                        "temperature": 0,
-                        "max_tokens": 60,
-                        "response_format": {"type": "json_object"},
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": (
-                                    "Pick the single best workflow id for the customer message. "
-                                    'Return JSON: {"workflow_id": "<id>"}.\n'
-                                    f"Workflows: {json.dumps(catalog)}"
-                                ),
-                            },
-                            {"role": "user", "content": message},
-                        ],
-                    },
-                )
-            if resp.status_code < 400:
-                chosen_id = str(json.loads(resp.json()["choices"][0]["message"]["content"]).get("workflow_id") or "")
-                match = next((wf for wf in workflows if str(wf["id"]) == chosen_id), None)
-                if match is not None:
-                    return match
-        except Exception:
-            pass
-
-    ranked = sorted(workflows, key=lambda wf: _score_workflow(wf, message), reverse=True)
-    return ranked[0]

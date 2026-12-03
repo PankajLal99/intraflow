@@ -418,6 +418,23 @@ async def execute_inbound_message(
                 .scalars()
                 .first()
             )
+            recent_messages: list[dict] = []
+            if conv_row:
+                msg_rows = (
+                    await session.execute(
+                        select(Message)
+                        .where(Message.conversation_id == conv_row.id)
+                        .order_by(Message.created_at.desc())
+                        .limit(6)
+                    )
+                ).scalars().all()
+                recent_messages = [
+                    {
+                        "role": "user" if m.direction == "inbound" else "assistant",
+                        "content": m.content,
+                    }
+                    for m in reversed(list(msg_rows))
+                ]
             if conv_row and conv_row.extra_metadata:
                 pending_node_id = conv_row.extra_metadata.get("pending_node_id")
                 pending_workflow_id = conv_row.extra_metadata.get("pending_workflow_id")
@@ -426,7 +443,10 @@ async def execute_inbound_message(
                     "cart_items": list(conv_row.extra_metadata.get("cart_items") or []),
                     "last_products": list(conv_row.extra_metadata.get("last_products") or []),
                     "last_query": str(conv_row.extra_metadata.get("last_query") or ""),
+                    "recent_messages": recent_messages,
                 }
+            elif recent_messages:
+                prev_session_state = {"recent_messages": recent_messages}
 
     import re as _re
 
@@ -560,13 +580,23 @@ async def execute_inbound_message(
                 "tenant_id": str(tenant_id),
                 "enabled_agents": enabled_map(business),
                 "business": business,
+                "recent_messages": (prev_session_state or {}).get("recent_messages") or [],
             },
         )
         reply = result.get("response") or ""
         if reply:
             replies_list = [reply]
         buttons = result.get("buttons")
-        message_queue_counter.labels(status="processed").inc()
+        res_meta = result.get("metadata") or {}
+        if res_meta.get("cta_buttons"):
+            cta_buttons = res_meta["cta_buttons"]
+        if res_meta.get("template_dispatch"):
+            template_dispatch = res_meta["template_dispatch"]
+        if res_meta.get("blocked"):
+            blocked = True
+            execution_status = "blocked"
+            reason = str(res_meta.get("reason") or "off_scope")
+        message_queue_counter.labels(status="blocked" if blocked else "processed").inc()
 
     openwa_sent = False
     if replies_list and not skip_openwa:

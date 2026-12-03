@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.jwt import get_current_user
 from src.agents.intraflow_langgraph import build_intraflow_graph, load_system_rules
+from src.agents.scope_guard import evaluate_system_scope, sanitize_agent_output
 from src.config.settings import settings
 from src.database import get_db
 from src.database.models import AICommandMessage, AICommandSession, FeatureRequest, Tenant, Workflow, WorkflowStatus
@@ -96,11 +97,9 @@ def _parse_command_deterministic(prompt: str) -> Dict[str, Any]:
         }
     if wants_list_groups:
         return {"intent": "list_groups"}
-    if re.search(r"\b(hello\s*world|hellow\s*world|python\s*code|java\s*code|javascript|c\+\+|html\s*page|write\s+a\s+(poem|essay|story|song)|tell\s+me\s+a\s+joke|recipe)\b", low) and not re.search(
-        r"\b(whatsapp|intraflow|workflow|template|flow|group|attend[ae]nce|order|product|inventory|webhook|mcp|customer)\b",
-        low,
-    ):
-        return {"intent": "out_of_scope"}
+    scope_dec = evaluate_system_scope(prompt, mode="workspace")
+    if not scope_dec.allow:
+        return {"intent": "out_of_scope", "reason": scope_dec.reason, "reply": scope_dec.reply}
     if re.search(r"\b(create|build|make|setup|design|add|generate)\b.*\bworkflow\b", low):
         return {"intent": "create_workflow", "prompt": prompt}
     if re.search(
@@ -803,18 +802,34 @@ async def _execute_ai_command_core(
             steps.append({"step": "generate_workflow_ai", "status": "ok"})
         except Exception:
             clean_title = re.sub(r"^(create|build|make|setup|design|add|generate)\s+(a|an)?\s*(whatsapp)?\s*workflow\s*(for|to)?\s*", "", request.prompt.strip(), flags=re.I).strip() or "WhatsApp Automation"
+            low_goal = clean_title.lower()
+            has_order = any(k in low_goal for k in ("order", "delivery", "track", "status"))
+            fallback_nodes = [
+                {"id": "start", "type": "trigger", "data": {"label": f"Customer message: {clean_title[:60]}"}},
+            ]
+            fallback_edges = []
+            if has_order:
+                fallback_nodes.extend([
+                    {"id": "check_order", "type": "condition", "data": {"label": "Order inquiry?", "condition": "order, ord-, track, status, delivery", "condition_mode": "keywords"}},
+                    {"id": "lookup_order", "type": "action", "data": {"label": "Lookup Order Status", "action": "lookup_order"}},
+                    {"id": "support_agent", "type": "agent", "data": {"label": "Workspace Support Specialist", "agent_type": "customer_support", "message": request.prompt.strip()[:200]}},
+                ])
+                fallback_edges.extend([
+                    {"source": "start", "target": "check_order"},
+                    {"source": "check_order", "target": "lookup_order"},
+                    {"source": "check_order", "target": "support_agent"},
+                ])
+            else:
+                agent_role = "product_search" if any(k in low_goal for k in ("product", "stock", "price", "catalog")) else "customer_support"
+                fallback_nodes.append(
+                    {"id": "specialist", "type": "agent", "data": {"label": "Workspace AI Specialist", "agent_type": agent_role, "message": request.prompt.strip()[:200]}}
+                )
+                fallback_edges.append({"source": "start", "target": "specialist"})
             draft = normalize_draft({
                 "name": clean_title[:80].title(),
                 "description": request.prompt.strip()[:300],
-                "nodes": [
-                    {"id": "step-1", "type": "trigger", "data": {"label": "Incoming WhatsApp Message", "condition": clean_title[:80]}},
-                    {"id": "step-2", "type": "agent", "data": {"label": "AI Assistant Processing", "action": request.prompt.strip()[:200]}},
-                    {"id": "step-3", "type": "message", "data": {"label": "Send WhatsApp Reply", "message": f"Processed request for: {clean_title[:80]}"}},
-                ],
-                "edges": [
-                    {"source": "step-1", "target": "step-2"},
-                    {"source": "step-2", "target": "step-3"},
-                ],
+                "nodes": fallback_nodes,
+                "edges": fallback_edges,
             })
             steps.append({"step": "generate_workflow_fallback", "status": "ok"})
 
@@ -1180,7 +1195,8 @@ async def _execute_ai_command_core(
         message=request.prompt,
         context={"business": ctx, "enabled_agents": enabled_map(ctx)},
     )
-    return {"intent": intent, "reply": res.get("response") or "Done.", "conflicts": conflicts, "workflows_checked": len(workflows)}
+    clean_reply, _ = sanitize_agent_output(res.get("response") or "Done.", business=ctx, mode="workspace")
+    return {"intent": intent, "reply": clean_reply, "conflicts": conflicts, "workflows_checked": len(workflows)}
 
 
 @router.get("/rules")
