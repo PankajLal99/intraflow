@@ -24,7 +24,8 @@ class WorkflowService:
         if not isinstance(nodes, list) or len(nodes) == 0:
             raise ValueError("Workflow definition must include a non-empty 'nodes' list")
 
-        node_ids = {str(n.get("id")) for n in nodes if isinstance(n, dict) and n.get("id")}
+        node_by_id = {str(n.get("id")): n for n in nodes if isinstance(n, dict) and n.get("id")}
+        node_ids = set(node_by_id.keys())
         edges = definition.get("edges") or []
         adj: Dict[str, List[str]] = {nid: [] for nid in node_ids}
         for edge in edges:
@@ -34,6 +35,11 @@ class WorkflowService:
             tgt = str(edge.get("target") or "")
             if src not in node_ids or tgt not in node_ids:
                 raise ValueError(f"Edge references unknown node: {src} -> {tgt}")
+            # Pausing nodes (menu or wait_for_reply) end the current turn, so their outgoing edge starts the next turn rather than creating a single-turn cycle
+            src_node = node_by_id.get(src) or {}
+            src_data = src_node.get("data") if isinstance(src_node.get("data"), dict) else {}
+            if src_node.get("type") == "menu" or src_data.get("wait_for_reply"):
+                continue
             adj[src].append(tgt)
 
         # Detect cycles using DFS

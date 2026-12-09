@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, useState } from 'react'
-import { Bot, Code, GitBranch, Globe, MessageSquare, ZoomIn, ZoomOut, Zap } from 'lucide-react'
+import { Bot, Code, FileText, GitBranch, Globe, List, MessageSquare, Wrench, ZoomIn, ZoomOut, Zap } from 'lucide-react'
 
 export interface GraphNode {
   id: string
@@ -13,6 +13,10 @@ export interface GraphNode {
     condition_mode?: string
     action?: string
     agent_type?: string
+    template_name?: string
+    tool_name?: string
+    options?: string[]
+    wait_for_reply?: boolean
   }
 }
 
@@ -29,10 +33,13 @@ const GAP_Y = 76
 const styles: Record<string, { ring: string; chip: string; Icon: typeof Zap }> = {
   trigger: { ring: 'border-emerald-300', chip: 'bg-emerald-100 text-emerald-700', Icon: Zap },
   message: { ring: 'border-blue-300', chip: 'bg-blue-100 text-blue-700', Icon: MessageSquare },
+  menu: { ring: 'border-teal-300', chip: 'bg-teal-100 text-teal-700', Icon: List },
+  template: { ring: 'border-violet-300', chip: 'bg-violet-100 text-violet-700', Icon: FileText },
   condition: { ring: 'border-purple-300', chip: 'bg-purple-100 text-purple-700', Icon: GitBranch },
   action: { ring: 'border-amber-300', chip: 'bg-amber-100 text-amber-700', Icon: Code },
   agent: { ring: 'border-indigo-300', chip: 'bg-indigo-100 text-indigo-700', Icon: Bot },
   api: { ring: 'border-cyan-300', chip: 'bg-cyan-100 text-cyan-700', Icon: Globe },
+  mcp_tool: { ring: 'border-sky-300', chip: 'bg-sky-100 text-sky-700', Icon: Wrench },
 }
 
 export function visibleEdges(nodes: GraphNode[], edges: GraphEdge[]) {
@@ -46,16 +53,50 @@ export function visibleEdges(nodes: GraphNode[], edges: GraphEdge[]) {
 }
 
 function layout(nodes: GraphNode[], edges: GraphEdge[]) {
+  const rawAdj = new Map<string, string[]>()
+  nodes.forEach((node) => rawAdj.set(node.id, []))
+  edges.forEach((edge) => {
+    const list = rawAdj.get(edge.source)
+    if (list) list.push(edge.target)
+  })
+
+  // Detect cycle/loop back-edges via DFS so layout always terminates cleanly on cyclic workflows
+  const backEdges = new Set<string>()
+  const state = new Map<string, number>() // 0=unvisited, 1=visiting, 2=done
+
+  const dfs = (id: string) => {
+    state.set(id, 1)
+    for (const child of rawAdj.get(id) || []) {
+      const st = state.get(child) || 0
+      if (st === 1) {
+        backEdges.add(`${id}->${child}`)
+      } else if (st === 0) {
+        dfs(child)
+      }
+    }
+    state.set(id, 2)
+  }
+
+  const triggers = nodes.filter((n) => n.type === 'trigger')
+  triggers.forEach((n) => {
+    if (!state.get(n.id)) dfs(n.id)
+  })
+  nodes.forEach((n) => {
+    if (!state.get(n.id)) dfs(n.id)
+  })
+
   const children = new Map<string, string[]>()
   const incoming = new Map<string, number>()
   nodes.forEach((node) => incoming.set(node.id, 0))
   edges.forEach((edge) => {
+    if (backEdges.has(`${edge.source}->${edge.target}`)) return
     incoming.set(edge.target, (incoming.get(edge.target) || 0) + 1)
     const list = children.get(edge.source) || []
     list.push(edge.target)
     children.set(edge.source, list)
   })
 
+  const maxDepthCap = Math.max(1, nodes.length)
   const rank = new Map<string, number>()
   const queue = nodes.filter((node) => (incoming.get(node.id) || 0) === 0).map((node) => node.id)
   queue.forEach((id) => rank.set(id, 0))
@@ -63,9 +104,13 @@ function layout(nodes: GraphNode[], edges: GraphEdge[]) {
     queue.push(nodes[0].id)
     rank.set(nodes[0].id, 0)
   }
-  while (queue.length) {
+  let guard = 0
+  const maxSteps = Math.max(64, nodes.length * (edges.length + 2))
+  while (queue.length && guard < maxSteps) {
+    guard += 1
     const id = queue.shift() as string
     const level = rank.get(id) || 0
+    if (level + 1 >= maxDepthCap) continue
     for (const child of children.get(id) || []) {
       if ((rank.get(child) ?? -1) < level + 1) {
         rank.set(child, level + 1)
@@ -192,17 +237,23 @@ export default function GraphView({
             const y1 = from.y + NODE_H
             const x2 = to.x + NODE_W / 2
             const y2 = to.y
+            const isBackLoop = y2 <= y1
             const mid = (y1 + y2) / 2
             const lx = (x1 + x2) / 2
             const ly = mid - 6
+            const loopOutX = Math.max(x1, x2) + NODE_W * 0.75
+            const pathD = isBackLoop
+              ? `M ${x1} ${y1} C ${loopOutX} ${y1 + 40}, ${loopOutX} ${y2 - 40}, ${x2} ${y2}`
+              : `M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`
 
             return (
               <g key={`${edge.source}-${edge.target}-${branchIdx}`}>
                 <path
-                  d={`M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`}
+                  d={pathD}
                   fill="none"
-                  stroke={isActiveEdge ? '#10b981' : '#64748b'}
-                  strokeWidth={isActiveEdge ? '3' : '2'}
+                  stroke={isActiveEdge ? '#10b981' : isBackLoop ? '#94a3b8' : '#64748b'}
+                  strokeWidth={isActiveEdge ? '3' : isBackLoop ? '1.5' : '2'}
+                  strokeDasharray={isBackLoop ? '5 4' : undefined}
                   markerEnd={`url(#${isActiveEdge ? activeMarkerId : markerId})`}
                 />
                 {branchLabel && (

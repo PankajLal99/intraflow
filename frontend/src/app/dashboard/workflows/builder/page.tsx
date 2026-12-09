@@ -3,7 +3,7 @@
 import { useEffect, useState, Suspense } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import {
-  Bot, Globe, Save, ArrowLeft, Plus, Trash2, MessageSquare, GitBranch, Zap, Code, X, List, Network, Sparkles,
+  Bot, FileText, Globe, Save, ArrowLeft, Plus, Trash2, MessageSquare, GitBranch, Zap, Code, X, List, Network, Sparkles, Wrench,
 } from 'lucide-react'
 import axios from 'axios'
 import GraphView, { visibleEdges } from './GraphView'
@@ -22,6 +22,13 @@ interface Node {
     agent_type?: string
     api_id?: string
     api_url?: string
+    template_name?: string
+    template_language?: string
+    template_params?: string[]
+    tool_name?: string
+    arguments?: Record<string, unknown>
+    options?: string[]
+    wait_for_reply?: boolean
   }
 }
 
@@ -36,7 +43,10 @@ interface TenantApi {
 const nodeTypes = [
   { type: 'trigger', label: 'Trigger', icon: Zap, color: 'bg-emerald-100 text-emerald-700' },
   { type: 'message', label: 'Message', icon: MessageSquare, color: 'bg-blue-100 text-blue-700' },
+  { type: 'menu', label: 'Interactive Menu', icon: List, color: 'bg-teal-100 text-teal-700' },
+  { type: 'template', label: 'Meta Template', icon: FileText, color: 'bg-violet-100 text-violet-700' },
   { type: 'condition', label: 'Condition', icon: GitBranch, color: 'bg-purple-100 text-purple-700' },
+  { type: 'mcp_tool', label: 'Client MCP Tool', icon: Wrench, color: 'bg-sky-100 text-sky-700' },
   { type: 'api', label: 'External API', icon: Globe, color: 'bg-cyan-100 text-cyan-700' },
   { type: 'agent', label: 'AI Agent', icon: Bot, color: 'bg-indigo-100 text-indigo-700' },
   { type: 'action', label: 'Action', icon: Code, color: 'bg-amber-100 text-amber-700' },
@@ -271,15 +281,58 @@ function WorkflowBuilderContent() {
           className="w-full min-h-11 px-3 py-2 border rounded-lg text-gray-900 focus:ring-2 focus:ring-blue-500"
         />
       </div>
-      {selectedNode.type === 'message' && (
+      {(selectedNode.type === 'message' || selectedNode.type === 'menu' || selectedNode.type === 'template') && (
+        <div className="space-y-3">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Message</label>
+            <textarea
+              value={selectedNode.data.message || ''}
+              onChange={(event) => updateNodeData(selectedNode.id, { message: event.target.value })}
+              className="w-full px-3 py-2 border rounded-lg text-gray-900 focus:ring-2 focus:ring-blue-500"
+              rows={4}
+              placeholder="What should WhatsApp send?"
+            />
+          </div>
+          {selectedNode.type === 'menu' && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Menu Buttons (comma-separated)</label>
+              <input
+                type="text"
+                value={(selectedNode.data.options || []).join(', ')}
+                onChange={(event) =>
+                  updateNodeData(selectedNode.id, {
+                    options: event.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                    wait_for_reply: true,
+                  })
+                }
+                placeholder="Add to Cart, Search Another, View Cart"
+                className="w-full min-h-10 px-3 py-2 border rounded-lg text-sm text-gray-900"
+              />
+            </div>
+          )}
+          {selectedNode.type === 'template' && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Template Name</label>
+              <input
+                type="text"
+                value={selectedNode.data.template_name || ''}
+                onChange={(event) => updateNodeData(selectedNode.id, { template_name: event.target.value })}
+                placeholder="manish_traders_contact_card"
+                className="w-full min-h-10 px-3 py-2 border rounded-lg text-sm text-gray-900"
+              />
+            </div>
+          )}
+        </div>
+      )}
+      {selectedNode.type === 'mcp_tool' && (
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Message</label>
-          <textarea
-            value={selectedNode.data.message || ''}
-            onChange={(event) => updateNodeData(selectedNode.id, { message: event.target.value })}
-            className="w-full px-3 py-2 border rounded-lg text-gray-900 focus:ring-2 focus:ring-blue-500"
-            rows={4}
-            placeholder="What should WhatsApp send?"
+          <label className="block text-sm font-medium text-gray-700 mb-1">Client MCP Tool Name</label>
+          <input
+            type="text"
+            value={selectedNode.data.tool_name || 'search_products'}
+            onChange={(event) => updateNodeData(selectedNode.id, { tool_name: event.target.value })}
+            placeholder="search_products"
+            className="w-full min-h-10 px-3 py-2 border rounded-lg text-sm text-gray-900"
           />
         </div>
       )}
@@ -330,6 +383,11 @@ function WorkflowBuilderContent() {
             <option value="save_lead">Save a lead</option>
             <option value="ai_reply">AI Agent reply</option>
             <option value="handoff">Hand off to a person</option>
+            <option value="cart_add">Add item to cart</option>
+            <option value="cart_view">View cart</option>
+            <option value="cart_submit">Confirm &amp; submit cart</option>
+            <option value="cart_clear">Clear cart</option>
+            <option value="notify_master">Notify master WhatsApp</option>
           </select>
         </div>
       )}
