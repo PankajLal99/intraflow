@@ -51,6 +51,9 @@ interface SettingsData {
     builder_model: string
     allowed_topics: string[]
     blocked_topics: string[]
+    auto_reply_enabled?: boolean
+    auto_morning_stock_enabled?: boolean
+    allowed_auto_events?: string[]
   }
   mcp_connect?: {
     server_url: string
@@ -114,6 +117,8 @@ export default function SettingsPage() {
   const [builderModel, setBuilderModel] = useState('')
   const [allowedTopicsInput, setAllowedTopicsInput] = useState('')
   const [blockedTopicsInput, setBlockedTopicsInput] = useState('')
+  const [autoReplyEnabled, setAutoReplyEnabled] = useState(true)
+  const [allowedAutoEvents, setAllowedAutoEvents] = useState<string[]>([])
   const [guardBusy, setGuardBusy] = useState(false)
 
   // MCP Auto-Connect state
@@ -157,6 +162,8 @@ export default function SettingsPage() {
       setBuilderModel(payload.guard_settings.builder_model || '')
       setAllowedTopicsInput((payload.guard_settings.allowed_topics || []).join(', '))
       setBlockedTopicsInput((payload.guard_settings.blocked_topics || []).join(', '))
+      setAutoReplyEnabled(payload.guard_settings.auto_reply_enabled ?? true)
+      setAllowedAutoEvents(payload.guard_settings.allowed_auto_events || [])
     }
   }
 
@@ -235,6 +242,7 @@ export default function SettingsPage() {
           builder_model: builderModel.trim(),
           allowed_topics: parseTopicList(allowedTopicsInput),
           blocked_topics: parseTopicList(blockedTopicsInput),
+          auto_reply_enabled: autoReplyEnabled,
         },
         { headers: headers() },
       )
@@ -647,6 +655,42 @@ export default function SettingsPage() {
               <p className="mt-0.5 text-xs text-slate-500">
                 Control inline LLM spend vs. strictness on every incoming WhatsApp message. Deterministic code, homework, phishing, and spam filters protect your workspace at $0 LLM cost.
               </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-900">
+                    Enable Inbound WhatsApp AI &amp; Workflow Auto-Replies
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      autoReplyEnabled
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {autoReplyEnabled ? 'Active' : 'Paused — Outbound-Only Mode'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  When off, incoming customer messages are recorded without sending workflows or AI replies.
+                  {allowedAutoEvents.length > 0
+                    ? ` Automated outbound events restricted to: ${allowedAutoEvents.join(', ')}.`
+                    : ''}
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={autoReplyEnabled}
+                  onChange={(e) => setAutoReplyEnabled(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <span className="text-xs font-medium text-slate-700">
+                  {autoReplyEnabled ? 'Auto-Replies On' : 'Auto-Replies Stopped'}
+                </span>
+              </label>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-3">

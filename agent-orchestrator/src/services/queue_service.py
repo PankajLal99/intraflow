@@ -387,7 +387,7 @@ async def execute_inbound_message(
     prev_session_state: Dict[str, Any] = {}
     async with async_session_maker() as session:
         from sqlalchemy import select, and_
-        from src.database.models import User, Conversation, ConversationStatus
+        from src.database.models import User, Conversation, ConversationStatus, Message
 
         tenant = await session.get(Tenant, UUID(str(tenant_id)))
         if tenant and tenant.context:
@@ -463,6 +463,48 @@ async def execute_inbound_message(
                 }
             elif recent_messages:
                 prev_session_state = {"recent_messages": recent_messages}
+
+    if business.get("auto_reply_enabled", True) is False:
+        conversation_id = None
+        execution_id = None
+        if tenant is not None:
+            async with async_session_maker() as session:
+                conversation_id, execution_id = await _persist_whatsapp_turn(
+                    session=session,
+                    tenant_id=tenant.id,
+                    session_id=session_id,
+                    from_number=from_number,
+                    message_id=message_id,
+                    inbound_body=body,
+                    outbound_body="",
+                    workflow_id=None,
+                    workflow_name="",
+                    blocked=False,
+                    trace=[],
+                    execution_status="paused_autoreply",
+                    outbound_messages=[],
+                    from_name=from_name,
+                    reason="autoreply_disabled",
+                    flagged=False,
+                )
+        logger.info(
+            "Inbound auto-reply disabled for tenant %s; recorded message %s without replying.",
+            tenant_id,
+            message_id,
+        )
+        return {
+            "status": "inbound_only",
+            "blocked": False,
+            "reason": "autoreply_disabled",
+            "reply": "",
+            "replies": [],
+            "trace": [],
+            "workflow_id": None,
+            "workflow_name": None,
+            "conversation_id": conversation_id,
+            "execution_id": execution_id,
+            "openwa_sent": False,
+        }
 
     import re as _re
 
@@ -838,6 +880,8 @@ async def send_expiring_conversation_reminders(
                 continue
 
             biz = dict(tenant.context or {})
+            if biz.get("auto_reply_enabled", True) is False or biz.get("auto_expiry_reminders_enabled", True) is False:
+                continue
             shop_name = str(biz.get("shop_name") or tenant.name or "our team")
             cart_items = list(meta.get("cart_items") or [])
             if cart_items:
@@ -927,7 +971,13 @@ async def run_morning_stock_updates_once() -> Dict[str, Any]:
     async with async_session_maker() as session:
         tenants = (await session.execute(select(Tenant))).scalars().all()
         for tenant in tenants:
-            mcp_cfg = dict((tenant.context or {}).get("client_mcp") or {})
+            t_ctx = dict(tenant.context or {})
+            if t_ctx.get("auto_morning_stock_enabled", True) is False:
+                continue
+            allowed_ev = [str(e).strip().lower() for e in (t_ctx.get("allowed_auto_events") or []) if str(e).strip()]
+            if allowed_ev and "stock_update" not in allowed_ev:
+                continue
+            mcp_cfg = dict(t_ctx.get("client_mcp") or {})
             if not mcp_cfg.get("url") or not mcp_cfg.get("secret"):
                 continue
             try:

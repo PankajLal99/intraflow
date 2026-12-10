@@ -631,3 +631,80 @@ def test_meta_whatsapp_client_from_business_isolates_tenant_credentials(monkeypa
     assert fallback_client.access_token == "global-fallback-token"
     assert fallback_client.phone_number_id == "global-pnid"
     assert fallback_client.waba_id == "global-waba"
+
+
+@pytest.mark.asyncio
+async def test_outbound_only_autoreply_disabled_and_allowed_auto_events_policy():
+    from uuid import uuid4
+    from httpx import AsyncClient
+    from src.main import app
+
+    async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
+        signup = await client.post(
+            "/api/v1/auth/signup",
+            json={
+                "email": f"outbound_only_{uuid4().hex[:8]}@example.com",
+                "password": "SecurePassword123!@#",
+                "tenant_name": "Outbound Only Test Shop",
+                "plan": "starter",
+            },
+        )
+        assert signup.status_code in (200, 201)
+        headers = {"Authorization": f"Bearer {signup.json()['access_token']}"}
+
+        put_res = await client.put(
+            "/api/v1/settings/",
+            headers=headers,
+            json={
+                "auto_reply_enabled": False,
+                "auto_morning_stock_enabled": False,
+                "allowed_auto_events": ["attendance_checkin", "attendance_checkout", "credit_invoice_image"],
+            },
+        )
+        assert put_res.status_code == 200
+        gs = put_res.json()["guard_settings"]
+        assert gs["auto_reply_enabled"] is False
+        assert gs["auto_morning_stock_enabled"] is False
+        assert gs["allowed_auto_events"] == ["attendance_checkin", "attendance_checkout", "credit_invoice_image"]
+
+        # Inbound messages (greetings + product queries) are recorded silently with 0 replies
+        for msg in ("Hii", "14 pro folder"):
+            sim = await client.post(
+                "/api/v1/whatsapp/simulate",
+                headers=headers,
+                json={"message": msg, "session_id": "sim-outonly", "from_number": "919911223344@c.us"},
+            )
+            assert sim.status_code == 200
+            sj = sim.json()
+            assert sj["status"] == "inbound_only"
+            assert sj["reply"] == ""
+            assert sj["replies"] == []
+            assert sj["reason"] == "autoreply_disabled"
+            assert sj["openwa_sent"] is False
+            conv_id = sj["conversation_id"]
+            assert conv_id
+
+        conv_detail = await client.get(f"/api/v1/conversations/{conv_id}", headers=headers)
+        assert conv_detail.status_code == 200
+        msgs = conv_detail.json()["messages"]
+        assert len(msgs) == 2
+        assert all(m["direction"] == "inbound" for m in msgs)
+
+        # Outbound group dispatches allow attendance & credit_invoice_image, block stock_update & payment_reminder
+        for ev in ("attendance_checkin", "credit_invoice_image"):
+            ok_disp = await client.post(
+                "/api/v1/whatsapp/groups/dispatch",
+                headers=headers,
+                json={"event_type": ev, "group_name": "MT Staff", "message": "ok", "dry_run": True},
+            )
+            assert ok_disp.status_code == 200
+            assert ok_disp.json()["status"] == "dry_run"
+
+        for blocked_ev in ("stock_update", "payment_reminder"):
+            blk_disp = await client.post(
+                "/api/v1/whatsapp/groups/dispatch",
+                headers=headers,
+                json={"event_type": blocked_ev, "group_name": "Dealers", "message": "blocked", "dry_run": True},
+            )
+            assert blk_disp.status_code == 200
+            assert blk_disp.json()["status"] == "blocked_by_policy"

@@ -928,6 +928,17 @@ async def dispatch_whatsapp_group_event(
     tenant_id = UUID(current_user["tenant_id"])
     tenant = await db.get(Tenant, tenant_id)
     t_ctx = dict((tenant.context if tenant else None) or {})
+    allowed_auto_events = [str(e).strip().lower() for e in (t_ctx.get("allowed_auto_events") or []) if str(e).strip()]
+    ev_norm = (request.event_type or "").strip().lower()
+    if allowed_auto_events and ev_norm not in allowed_auto_events:
+        return {
+            "status": "blocked_by_policy",
+            "event_type": request.event_type,
+            "allowed_auto_events": allowed_auto_events,
+            "target": request.group_jid or request.fallback_phone or request.group_name,
+            "has_image": bool(image_bytes),
+            "detail": f"Workspace automation policy currently allows only: {', '.join(allowed_auto_events)}.",
+        }
     meta_client = MetaWhatsAppClient.from_business(t_ctx)
 
     raw_jid = (request.group_jid or "").strip()

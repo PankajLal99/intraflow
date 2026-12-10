@@ -30,6 +30,9 @@ class SettingsUpdate(BaseModel):
     builder_model: Optional[str] = None
     allowed_topics: Optional[List[str]] = None
     blocked_topics: Optional[List[str]] = None
+    auto_reply_enabled: Optional[bool] = None
+    auto_morning_stock_enabled: Optional[bool] = None
+    allowed_auto_events: Optional[List[str]] = None
 
 
 class MCPKeyCreate(BaseModel):
@@ -66,6 +69,9 @@ def _payload(user: TenantUser, tenant: Tenant, impersonated_by: str | None = Non
             "builder_model": str(ctx.get("builder_model") or ""),
             "allowed_topics": [str(t) for t in (ctx.get("allowed_topics") or []) if str(t).strip()],
             "blocked_topics": [str(t) for t in (ctx.get("blocked_topics") or []) if str(t).strip()],
+            "auto_reply_enabled": bool(ctx.get("auto_reply_enabled", True)),
+            "auto_morning_stock_enabled": bool(ctx.get("auto_morning_stock_enabled", True)),
+            "allowed_auto_events": [str(e) for e in (ctx.get("allowed_auto_events") or []) if str(e).strip()],
         },
         "mcp_connect": {
             "server_url": "https://mcp.intraflow.in/mcp",
@@ -131,6 +137,17 @@ async def update_settings(
         ctx_changed = True
     if request.blocked_topics is not None:
         ctx["blocked_topics"] = [t.strip()[:80] for t in request.blocked_topics if isinstance(t, str) and t.strip()][:50]
+        ctx_changed = True
+    if request.auto_reply_enabled is not None:
+        ctx["auto_reply_enabled"] = bool(request.auto_reply_enabled)
+        ctx_changed = True
+    if request.auto_morning_stock_enabled is not None:
+        ctx["auto_morning_stock_enabled"] = bool(request.auto_morning_stock_enabled)
+        ctx_changed = True
+    if request.allowed_auto_events is not None:
+        ctx["allowed_auto_events"] = [
+            e.strip().lower()[:64] for e in request.allowed_auto_events if isinstance(e, str) and e.strip()
+        ][:20]
         ctx_changed = True
     if ctx_changed:
         tenant.context = ctx
