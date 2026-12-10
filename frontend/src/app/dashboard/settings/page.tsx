@@ -1,12 +1,35 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import axios from 'axios'
-import { KeyRound, Layers, Sparkles } from 'lucide-react'
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Layers,
+  MessageCircle,
+  PlugZap,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
 import { limitLabel, planLabel } from '@/lib/workspace'
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+
+type GuardMode = 'fast_hybrid' | 'monitor_only' | 'strict_inline_llm'
+
+interface MCPKeyMeta {
+  id: string
+  name: string
+  prefix: string
+  created_at: string
+  created_by?: string
+}
 
 interface SettingsData {
   workspace: {
@@ -23,7 +46,61 @@ interface SettingsData {
     tone: string
   }
   profile: { full_name: string; email: string; role: string }
+  guard_settings?: {
+    parent_guard_mode: GuardMode
+    builder_model: string
+    allowed_topics: string[]
+    blocked_topics: string[]
+  }
+  mcp_connect?: {
+    server_url: string
+    local_url: string
+    keys: MCPKeyMeta[]
+  }
 }
+
+interface FlaggedConversationItem {
+  conversation_id: string
+  contact_name: string
+  phone_number: string
+  workflow: string
+  blocked: boolean
+  reason: string
+  flagged_at: string | null
+  resolved: boolean
+  recent_messages: { direction: string; content: string; created_at: string | null }[]
+}
+
+interface MetaTokenStatus {
+  configured: boolean
+  masked_token: string
+  source: string
+  is_valid: boolean
+  is_permanent: boolean
+  token_type: string
+  expires_at: string | null
+  expires_label: string
+  scopes: string[]
+  error_message: string
+  phone_number_id: string
+  waba_id: string
+  business_id: string
+  phone_info?: {
+    display_phone_number?: string
+    verified_name?: string
+    code_verification_status?: string
+    quality_rating?: string
+  } | null
+  system_users_url: string
+}
+
+const BUILDER_MODEL_PRESETS = [
+  { value: '', label: 'Workspace Default (.env LLM_MODEL)' },
+  { value: 'openai/gpt-4.1-mini', label: 'OpenAI GPT-4.1 Mini (Fast & Smart)' },
+  { value: 'openai/gpt-4o-mini', label: 'OpenAI GPT-4o Mini (Ultra Low Cost)' },
+  { value: 'google/gemini-2.5-flash', label: 'Google Gemini 2.5 Flash (Low Cost · Long Context)' },
+  { value: 'anthropic/claude-3.5-haiku', label: 'Anthropic Claude 3.5 Haiku' },
+]
 
 export default function SettingsPage() {
   const [data, setData] = useState<SettingsData | null>(null)
@@ -31,24 +108,90 @@ export default function SettingsPage() {
   const [fullName, setFullName] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
+
+  // AI Cost & Guardrail controls
+  const [guardMode, setGuardMode] = useState<GuardMode>('fast_hybrid')
+  const [builderModel, setBuilderModel] = useState('')
+  const [allowedTopicsInput, setAllowedTopicsInput] = useState('')
+  const [blockedTopicsInput, setBlockedTopicsInput] = useState('')
+  const [guardBusy, setGuardBusy] = useState(false)
+
+  // MCP Auto-Connect state
+  const [mcpKeyName, setMcpKeyName] = useState('ChatGPT / Gemini')
+  const [mcpBusy, setMcpBusy] = useState(false)
+  const [mintedKey, setMintedKey] = useState<{
+    token: string
+    auto_connect_url: string
+    server_url: string
+    name: string
+  } | null>(null)
+  const [copiedField, setCopiedField] = useState<string>('')
+
+  // Flagged Conversations Monitor
+  const [flaggedItems, setFlaggedItems] = useState<FlaggedConversationItem[]>([])
+  const [flaggedLoading, setFlaggedLoading] = useState(false)
+
+  // Meta Permanent Access Token (PAT)
+  const [metaStatus, setMetaStatus] = useState<MetaTokenStatus | null>(null)
+  const [metaTokenInput, setMetaTokenInput] = useState('')
+  const [metaAppId, setMetaAppId] = useState('')
+  const [metaAppSecret, setMetaAppSecret] = useState('')
+  const [showExchangeFields, setShowExchangeFields] = useState(false)
+  const [metaBusy, setMetaBusy] = useState(false)
+
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const headers = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` })
+  const headers = useCallback(
+    () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` }),
+    [],
+  )
+
+  const syncFormFromSettings = (payload: SettingsData) => {
+    setData(payload)
+    setWorkspaceName(payload.workspace.name)
+    setFullName(payload.profile.full_name)
+    if (payload.guard_settings) {
+      setGuardMode(payload.guard_settings.parent_guard_mode || 'fast_hybrid')
+      setBuilderModel(payload.guard_settings.builder_model || '')
+      setAllowedTopicsInput((payload.guard_settings.allowed_topics || []).join(', '))
+      setBlockedTopicsInput((payload.guard_settings.blocked_topics || []).join(', '))
+    }
+  }
+
+  const loadFlagged = useCallback(() => {
+    setFlaggedLoading(true)
+    axios
+      .get(`${API}/api/v1/analytics/flagged?limit=8`, { headers: headers() })
+      .then((res) => setFlaggedItems(res.data?.items || []))
+      .catch(() => {})
+      .finally(() => setFlaggedLoading(false))
+  }, [headers])
+
+  const loadMetaStatus = useCallback(() => {
+    axios
+      .get(`${API}/api/v1/settings/meta-token/status`, { headers: headers() })
+      .then((res) => setMetaStatus(res.data))
+      .catch(() => {})
+  }, [headers])
 
   useEffect(() => {
     axios
       .get(`${API}/api/v1/settings/`, { headers: headers() })
-      .then((response) => {
-        setData(response.data)
-        setWorkspaceName(response.data.workspace.name)
-        setFullName(response.data.profile.full_name)
-      })
+      .then((response) => syncFormFromSettings(response.data))
       .catch(() => setError('Could not load settings.'))
-  }, [])
+    loadFlagged()
+    loadMetaStatus()
+  }, [headers, loadFlagged, loadMetaStatus])
 
-  const save = async (event: React.FormEvent) => {
+  const parseTopicList = (raw: string) =>
+    raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+  const saveProfile = async (event: React.FormEvent) => {
     event.preventDefault()
     setBusy(true)
     setError('')
@@ -64,14 +207,14 @@ export default function SettingsPage() {
         },
         { headers: headers() },
       )
-      setData(response.data)
+      syncFormFromSettings(response.data)
       setCurrentPassword('')
       setNewPassword('')
       const tenant = JSON.parse(localStorage.getItem('tenant') || '{}')
       const user = JSON.parse(localStorage.getItem('user') || '{}')
       localStorage.setItem('tenant', JSON.stringify({ ...tenant, name: response.data.workspace.name }))
       localStorage.setItem('user', JSON.stringify({ ...user, full_name: response.data.profile.full_name }))
-      setNotice('Settings saved.')
+      setNotice('Profile & workspace settings saved.')
     } catch (err: any) {
       setError(err?.response?.data?.detail || 'Could not save settings.')
     } finally {
@@ -79,17 +222,161 @@ export default function SettingsPage() {
     }
   }
 
+  const saveGuardSettings = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setGuardBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const response = await axios.put(
+        `${API}/api/v1/settings/`,
+        {
+          parent_guard_mode: guardMode,
+          builder_model: builderModel.trim(),
+          allowed_topics: parseTopicList(allowedTopicsInput),
+          blocked_topics: parseTopicList(blockedTopicsInput),
+        },
+        { headers: headers() },
+      )
+      syncFormFromSettings(response.data)
+      setNotice('AI cost & Parent Guardrail settings saved.')
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not save AI & Guardrail settings.')
+    } finally {
+      setGuardBusy(false)
+    }
+  }
+
+  const generateMcpKey = async () => {
+    setMcpBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await axios.post(
+        `${API}/api/v1/settings/mcp-keys`,
+        { name: mcpKeyName.trim() || 'ChatGPT / Gemini' },
+        { headers: headers() },
+      )
+      setMintedKey({
+        token: res.data.token,
+        auto_connect_url: res.data.auto_connect_url,
+        server_url: res.data.server_url,
+        name: res.data.key?.name || mcpKeyName,
+      })
+      const refreshed = await axios.get(`${API}/api/v1/settings/`, { headers: headers() })
+      syncFormFromSettings(refreshed.data)
+      setNotice('Workspace MCP Auto-Connect key generated. Copy your URL below — it is shown once.')
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not generate MCP key.')
+    } finally {
+      setMcpBusy(false)
+    }
+  }
+
+  const revokeMcpKey = async (keyId: string) => {
+    setError('')
+    setNotice('')
+    try {
+      const res = await axios.delete(`${API}/api/v1/settings/mcp-keys/${keyId}`, {
+        headers: headers(),
+      })
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              mcp_connect: {
+                server_url: prev.mcp_connect?.server_url || 'https://mcp.intraflow.in/mcp',
+                local_url: prev.mcp_connect?.local_url || 'http://localhost:8092/mcp',
+                keys: res.data.keys || [],
+              },
+            }
+          : prev,
+      )
+      setNotice('MCP key revoked immediately.')
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not revoke MCP key.')
+    }
+  }
+
+  const saveMetaPat = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!metaTokenInput.trim()) return
+    setMetaBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await axios.post(
+        `${API}/api/v1/settings/meta-token`,
+        {
+          access_token: metaTokenInput.trim(),
+          app_id: showExchangeFields ? metaAppId.trim() || undefined : undefined,
+          app_secret: showExchangeFields ? metaAppSecret.trim() || undefined : undefined,
+        },
+        { headers: headers() },
+      )
+      setMetaStatus(res.data)
+      setMetaTokenInput('')
+      setMetaAppSecret('')
+      setNotice(
+        res.data?.exchanged
+          ? 'Exchanged & verified Meta token saved to workspace.'
+          : 'Meta WhatsApp PAT verified & saved to workspace.',
+      )
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Meta rejected this access token.')
+    } finally {
+      setMetaBusy(false)
+    }
+  }
+
+  const resolveFlagged = async (conversationId: string) => {
+    try {
+      await axios.post(
+        `${API}/api/v1/analytics/flagged/${conversationId}/resolve`,
+        { note: 'Reviewed from Workspace Settings' },
+        { headers: headers() },
+      )
+      setFlaggedItems((prev) => prev.filter((item) => item.conversation_id !== conversationId))
+      setNotice('Flagged conversation marked resolved.')
+    } catch {
+      setError('Could not resolve flagged conversation.')
+    }
+  }
+
+  const copyText = (field: string, value: string) => {
+    navigator.clipboard.writeText(value)
+    setCopiedField(field)
+    setTimeout(() => setCopiedField(''), 2000)
+  }
+
+  const mcpJsonSnippet = mintedKey
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            intraflow: {
+              url: mintedKey.auto_connect_url,
+              headers: {
+                Authorization: `Bearer ${mintedKey.token}`,
+              },
+            },
+          },
+        },
+        null,
+        2,
+      )
+    : ''
+
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
           Workspace Configuration
         </p>
         <h1 className="mt-0.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-          Settings
+          Settings &amp; AI Control
         </h1>
         <p className="mt-1 text-sm text-slate-500">
-          Manage your business context, plan quotas, profile, and password.
+          Connect ChatGPT / Gemini / Claude via MCP, tune Parent Guardrail cost modes, and manage workspace security.
         </p>
       </div>
 
@@ -106,121 +393,557 @@ export default function SettingsPage() {
       {!data && !error && <p className="text-sm text-slate-500">Loading settings…</p>}
 
       {data && (
-        <div className="grid gap-6 md:grid-cols-3">
-          {/* Left: Context & Quotas */}
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                <Layers className="h-4 w-4 text-emerald-600" />
-                Plan &amp; Quotas
+        <>
+          {/* 0. Meta WhatsApp Cloud API — Permanent Access Token (PAT) */}
+          <form
+            onSubmit={saveMetaPat}
+            className={`rounded-2xl border p-5 sm:p-6 shadow-sm space-y-4 bg-white ${
+              metaStatus && !metaStatus.is_valid
+                ? 'border-rose-300/90'
+                : 'border-emerald-200/80'
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                  <MessageCircle className="h-4 w-4 text-emerald-600" />
+                  Meta WhatsApp Cloud API — Permanent Access Token (PAT)
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Phone ID <code className="rounded bg-slate-100 px-1 py-0.5">{metaStatus?.phone_number_id || '1507186875804050'}</code> · WABA{' '}
+                  <code className="rounded bg-slate-100 px-1 py-0.5">{metaStatus?.waba_id || '1494785562549420'}</code>
+                  {metaStatus?.phone_info?.display_phone_number && (
+                    <> · <span className="font-medium text-slate-700">{metaStatus.phone_info.display_phone_number} ({metaStatus.phone_info.verified_name})</span></>
+                  )}
+                </p>
               </div>
-              <div className="space-y-2 text-xs">
-                <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2">
-                  <span className="text-slate-500">Plan</span>
-                  <span className="font-semibold text-slate-900">{planLabel(data.workspace)}</span>
-                </div>
-                <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2">
-                  <span className="text-slate-500">Workflows</span>
-                  <span className="font-semibold text-slate-900">{limitLabel(data.workspace.max_workflows)}</span>
-                </div>
-                <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2">
-                  <span className="text-slate-500">Messages / mo</span>
-                  <span className="font-semibold text-slate-900">{limitLabel(data.workspace.max_messages_per_month)}</span>
-                </div>
-              </div>
+              {metaStatus && (
+                <span
+                  className={`inline-flex items-center self-start rounded-full px-2.5 py-1 text-[11px] font-semibold border ${
+                    metaStatus.is_permanent
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : metaStatus.is_valid
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  {metaStatus.is_permanent
+                    ? 'Active · Permanent System User PAT'
+                    : metaStatus.is_valid
+                      ? `Active · Expires ${metaStatus.expires_label}`
+                      : 'Expired — Paste Meta System User PAT'}
+                </span>
+              )}
             </div>
 
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                <Sparkles className="h-4 w-4 text-emerald-600" />
-                Business Context
+            {metaStatus && !metaStatus.is_valid && metaStatus.error_message && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+                <span className="font-semibold">Meta status:</span> {metaStatus.error_message}
               </div>
-              {data.workspace.use_case_name ? (
-                <>
-                  <p className="text-xs font-medium text-slate-800">
-                    {data.workspace.use_case_name} · {data.workspace.tone}
+            )}
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-700 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-900">How to generate a non-expiring Meta PAT (2 mins):</span>
+                <a
+                  href={metaStatus?.system_users_url || 'https://business.facebook.com/latest/settings/system_users?business_id=597024933500161'}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                >
+                  Open Meta System Users <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <ol className="list-decimal list-inside space-y-0.5 text-[11px] text-slate-600">
+                <li>Click <strong>Add</strong> → create an <strong>Admin</strong> System User (e.g. <code>IntraFlow Bot</code>).</li>
+                <li>Click <strong>Assign Assets</strong> → <strong>WhatsApp Accounts</strong> → select your WABA → toggle <strong>Full Control</strong>.</li>
+                <li>Click <strong>Generate New Token</strong> → choose your App → set Expiration to <strong>Never</strong> → select <code>whatsapp_business_messaging</code> &amp; <code>whatsapp_business_management</code>.</li>
+                <li>Paste the <code>EAA...</code> token below and click <strong>Verify &amp; Save Meta PAT</strong>.</li>
+              </ol>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                type="password"
+                value={metaTokenInput}
+                onChange={(e) => setMetaTokenInput(e.target.value)}
+                placeholder={
+                  metaStatus?.masked_token
+                    ? `Current: ${metaStatus.masked_token} — paste new System User PAT (EAA...)`
+                    : 'Paste Meta Permanent Access Token (EAA...)'
+                }
+                className="flex-1 h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-xs text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={metaBusy || !metaTokenInput.trim()}
+                className="h-10 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:bg-emerald-300 transition whitespace-nowrap"
+              >
+                {metaBusy ? 'Verifying…' : 'Verify & Save Meta PAT'}
+              </button>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowExchangeFields((v) => !v)}
+                className="text-[11px] font-medium text-slate-500 hover:text-slate-800 underline"
+              >
+                {showExchangeFields ? 'Hide 24h token exchange fields' : 'Have a 24h User Token + App ID & App Secret? Exchange for 60-day token'}
+              </button>
+              {showExchangeFields && (
+                <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                  <input
+                    value={metaAppId}
+                    onChange={(e) => setMetaAppId(e.target.value)}
+                    placeholder="Meta App ID"
+                    className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
+                  />
+                  <input
+                    type="password"
+                    value={metaAppSecret}
+                    onChange={(e) => setMetaAppSecret(e.target.value)}
+                    placeholder="Meta App Secret"
+                    className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
+                  />
+                </div>
+              )}
+            </div>
+          </form>
+
+          {/* 1. Connect ChatGPT / Gemini / Claude (MCP Auto-Connect) */}
+          <div className="rounded-2xl border border-emerald-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                  <PlugZap className="h-4 w-4 text-emerald-600" />
+                  Connect ChatGPT, Gemini, Claude or Cursor (MCP Auto-Connect)
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Generate a workspace-scoped MCP URL so external Frontier AIs can build 40-node workflows, test WhatsApp turns, and monitor flagged chats directly in <span className="font-medium text-slate-700">{data.workspace.name}</span>.
+                </p>
+              </div>
+              <span className="inline-flex items-center self-start rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 border border-emerald-200">
+                Multi-Tenant Streamable HTTP
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                value={mcpKeyName}
+                onChange={(e) => setMcpKeyName(e.target.value)}
+                placeholder="Connector label (e.g. ChatGPT Pro, Gemini, Cursor)"
+                className="flex-1 h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={generateMcpKey}
+                disabled={mcpBusy}
+                className="h-10 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:bg-emerald-300 transition whitespace-nowrap"
+              >
+                {mcpBusy ? 'Generating…' : 'Generate Auto-Connect Key'}
+              </button>
+            </div>
+
+            {mintedKey && (
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-emerald-900">
+                    New Auto-Connect Credentials ({mintedKey.name}) — copy now, shown once
                   </p>
-                  <p className="text-xs leading-relaxed text-slate-500">
-                    {data.workspace.business_description}
-                  </p>
-                </>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
+                    1-Click Auto-Connect URL (ChatGPT / Claude / Gemini Web Connectors)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      readOnly
+                      value={mintedKey.auto_connect_url}
+                      className="flex-1 h-9 rounded-lg border border-emerald-200 bg-white px-3 font-mono text-xs text-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => copyText('url', mintedKey.auto_connect_url)}
+                      className="inline-flex items-center gap-1.5 h-9 rounded-lg bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800"
+                    >
+                      {copiedField === 'url' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedField === 'url' ? 'Copied' : 'Copy URL'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
+                      MCP JSON Config (Cursor / Claude Desktop / Antigravity)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => copyText('json', mcpJsonSnippet)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline"
+                    >
+                      {copiedField === 'json' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedField === 'json' ? 'Copied JSON' : 'Copy JSON'}
+                    </button>
+                  </div>
+                  <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-slate-950 p-3 font-mono text-[11px] text-emerald-200">
+                    {mcpJsonSnippet}
+                  </pre>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-slate-700">
+                Active Workspace MCP Keys ({data.mcp_connect?.keys?.length || 0})
+              </p>
+              {data.mcp_connect?.keys && data.mcp_connect.keys.length > 0 ? (
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/50">
+                  {data.mcp_connect.keys.map((k) => (
+                    <div
+                      key={k.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                    >
+                      <div>
+                        <span className="font-semibold text-slate-900">{k.name}</span>
+                        <span className="ml-2 rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                          {k.prefix}
+                        </span>
+                        <span className="ml-2 text-slate-400">
+                          Created {new Date(k.created_at).toLocaleDateString()}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => revokeMcpKey(k.id)}
+                        className="inline-flex items-center gap-1 self-start sm:self-auto rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Revoke
+                      </button>
+                    </div>
+                  ))}
+                </div>
               ) : (
                 <p className="text-xs text-slate-500">
-                  No use case configured yet.
+                  No workspace MCP keys minted yet. Generate one above to connect your preferred AI assistant.
                 </p>
               )}
-              <Link
-                href="/onboarding"
-                className="inline-flex items-center pt-1 text-xs font-semibold text-emerald-700 hover:underline"
-              >
-                {data.workspace.use_case_name ? 'Update business context →' : 'Configure use case →'}
-              </Link>
             </div>
           </div>
 
-          {/* Right: Profile & Security Form */}
+          {/* 2. AI Cost & Parent Guardrail Control */}
           <form
-            onSubmit={save}
-            className="md:col-span-2 rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4"
+            onSubmit={saveGuardSettings}
+            className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-5"
           >
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <KeyRound className="h-4 w-4 text-emerald-600" />
-              Profile &amp; Security
+            <div>
+              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                AI Cost &amp; Parent Guardrail Mode
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Control inline LLM spend vs. strictness on every incoming WhatsApp message. Deterministic code, homework, phishing, and spam filters protect your workspace at $0 LLM cost.
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              {[
+                {
+                  id: 'fast_hybrid' as GuardMode,
+                  title: 'Fast Hybrid (Recommended)',
+                  badge: '$0 Inline · <1ms',
+                  desc: 'Deterministic scope, coding/trivia block, safety & phishing rules inline. Skips extra parent LLM call (~50%+ lower token bill).',
+                },
+                {
+                  id: 'monitor_only' as GuardMode,
+                  title: 'Monitor Only (Async Audit)',
+                  badge: '$0 Inline · Non-Blocking',
+                  desc: 'Never blocks customer turns on topic rules; logs flagged warnings below & to MCP so ChatGPT/Gemini can review and refine flows.',
+                },
+                {
+                  id: 'strict_inline_llm' as GuardMode,
+                  title: 'Strict Inline LLM',
+                  badge: '2x Token Cost',
+                  desc: 'Runs deterministic guardrails PLUS a synchronous LLM supervisor check before every WhatsApp workflow turn.',
+                },
+              ].map((opt) => {
+                const active = guardMode === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setGuardMode(opt.id)}
+                    className={`rounded-xl border p-3.5 text-left transition ${
+                      active
+                        ? 'border-emerald-500 bg-emerald-50/60 ring-1 ring-emerald-500'
+                        : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-900">{opt.title}</span>
+                    </div>
+                    <span className="mt-1 inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
+                      {opt.badge}
+                    </span>
+                    <p className="mt-2 text-[11px] leading-relaxed text-slate-600">{opt.desc}</p>
+                  </button>
+                )
+              })}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="block text-xs font-medium text-slate-600">
-                Workspace Name
+                In-App Workflow Builder Model (OpenRouter)
+                <select
+                  value={
+                    BUILDER_MODEL_PRESETS.some((p) => p.value === builderModel)
+                      ? builderModel
+                      : '__custom__'
+                  }
+                  onChange={(e) => {
+                    if (e.target.value !== '__custom__') setBuilderModel(e.target.value)
+                  }}
+                  className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                >
+                  {BUILDER_MODEL_PRESETS.map((preset) => (
+                    <option key={preset.value} value={preset.value}>
+                      {preset.label}
+                    </option>
+                  ))}
+                  <option value="__custom__">Custom OpenRouter Model ID…</option>
+                </select>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-600">
+                Custom Model ID (optional override)
                 <input
-                  value={workspaceName}
-                  onChange={(event) => setWorkspaceName(event.target.value)}
+                  value={builderModel}
+                  onChange={(e) => setBuilderModel(e.target.value)}
+                  placeholder="e.g. google/gemini-2.5-flash or openai/gpt-4.1-mini"
+                  className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block text-xs font-medium text-slate-600">
+                Allowed Business Topics (comma-separated)
+                <input
+                  value={allowedTopicsInput}
+                  onChange={(e) => setAllowedTopicsInput(e.target.value)}
+                  placeholder="e.g. displays, batteries, repair machines, orders"
                   className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
                 />
               </label>
               <label className="block text-xs font-medium text-slate-600">
-                Your Name
+                Blocked Topics (comma-separated)
                 <input
-                  value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
+                  value={blockedTopicsInput}
+                  onChange={(e) => setBlockedTopicsInput(e.target.value)}
+                  placeholder="e.g. politics, crypto, movies, competitor names"
                   className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
                 />
               </label>
             </div>
 
-            <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-              Signed in as <span className="font-semibold text-slate-900">{data.profile.email}</span> ·{' '}
-              <span className="capitalize">{data.profile.role}</span>
-            </div>
+            <button
+              type="submit"
+              disabled={guardBusy}
+              className="h-10 rounded-xl bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-800 disabled:bg-slate-300 transition"
+            >
+              {guardBusy ? 'Saving…' : 'Save AI & Guardrail Settings'}
+            </button>
+          </form>
 
-            <div className="border-t border-slate-100 pt-4 space-y-3">
-              <p className="text-xs font-semibold text-slate-700">Change Password (optional)</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="password"
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.target.value)}
-                  placeholder="Current password"
-                  className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
-                />
-                <input
-                  type="password"
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
-                  placeholder="New password"
-                  className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
-                />
+          {/* 3. Flagged Conversations Monitor */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <AlertTriangle className="h-4 w-4 text-amber-500" />
+                Flagged &amp; Monitored Conversations ({flaggedItems.length})
+              </div>
+              <button
+                type="button"
+                onClick={loadFlagged}
+                className="text-xs font-semibold text-emerald-700 hover:underline"
+              >
+                {flaggedLoading ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Blocked, monitored-only, or unmatched turns appear here and via the <code className="rounded bg-slate-100 px-1 py-0.5">get_flagged_conversations</code> MCP tool so your connected AI can inspect edge cases and patch workflows.
+            </p>
+            {flaggedItems.length === 0 ? (
+              <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-600">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                No unresolved flagged conversations right now.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                {flaggedItems.map((item) => {
+                  const lastInbound = [...(item.recent_messages || [])]
+                    .reverse()
+                    .find((m) => m.direction === 'inbound')
+                  return (
+                    <div
+                      key={item.conversation_id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 text-xs"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">{item.contact_name}</span>
+                          {item.phone_number && (
+                            <span className="text-slate-400">{item.phone_number}</span>
+                          )}
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              item.blocked
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {item.reason}
+                          </span>
+                          <span className="text-slate-400">· {item.workflow}</span>
+                        </div>
+                        {lastInbound && (
+                          <p className="text-slate-600 line-clamp-1">
+                            Customer: &ldquo;{lastInbound.content}&rdquo;
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => resolveFlagged(item.conversation_id)}
+                        className="self-start sm:self-auto rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-200 transition"
+                      >
+                        Mark Resolved
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 4. Plan, Business Context & Profile */}
+          <div className="grid gap-6 md:grid-cols-3">
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <Layers className="h-4 w-4 text-emerald-600" />
+                  Plan &amp; Quotas
+                </div>
+                <div className="space-y-2 text-xs">
+                  <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2">
+                    <span className="text-slate-500">Plan</span>
+                    <span className="font-semibold text-slate-900">{planLabel(data.workspace)}</span>
+                  </div>
+                  <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2">
+                    <span className="text-slate-500">Workflows</span>
+                    <span className="font-semibold text-slate-900">{limitLabel(data.workspace.max_workflows)}</span>
+                  </div>
+                  <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2">
+                    <span className="text-slate-500">Messages / mo</span>
+                    <span className="font-semibold text-slate-900">{limitLabel(data.workspace.max_messages_per_month)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <Sparkles className="h-4 w-4 text-emerald-600" />
+                  Business Context
+                </div>
+                {data.workspace.use_case_name ? (
+                  <>
+                    <p className="text-xs font-medium text-slate-800">
+                      {data.workspace.use_case_name} · {data.workspace.tone}
+                    </p>
+                    <p className="text-xs leading-relaxed text-slate-500">
+                      {data.workspace.business_description}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    No use case configured yet.
+                  </p>
+                )}
+                <Link
+                  href="/onboarding"
+                  className="inline-flex items-center pt-1 text-xs font-semibold text-emerald-700 hover:underline"
+                >
+                  {data.workspace.use_case_name ? 'Update business context →' : 'Configure use case →'}
+                </Link>
               </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="h-10 rounded-xl bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-800 disabled:bg-slate-300 transition"
+            <form
+              onSubmit={saveProfile}
+              className="md:col-span-2 rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4"
             >
-              {busy ? 'Saving…' : 'Save Settings'}
-            </button>
-          </form>
-        </div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <KeyRound className="h-4 w-4 text-emerald-600" />
+                Profile &amp; Security
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-xs font-medium text-slate-600">
+                  Workspace Name
+                  <input
+                    value={workspaceName}
+                    onChange={(event) => setWorkspaceName(event.target.value)}
+                    className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Your Name
+                  <input
+                    value={fullName}
+                    onChange={(event) => setFullName(event.target.value)}
+                    className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+                Signed in as <span className="font-semibold text-slate-900">{data.profile.email}</span> ·{' '}
+                <span className="capitalize">{data.profile.role}</span>
+              </div>
+
+              <div className="border-t border-slate-100 pt-4 space-y-3">
+                <p className="text-xs font-semibold text-slate-700">Change Password (optional)</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="password"
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                    placeholder="Current password"
+                    className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    placeholder="New password"
+                    className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="h-10 rounded-xl bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-800 disabled:bg-slate-300 transition"
+              >
+                {busy ? 'Saving…' : 'Save Profile'}
+              </button>
+            </form>
+          </div>
+        </>
       )}
     </div>
   )

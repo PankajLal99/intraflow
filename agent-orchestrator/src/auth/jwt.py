@@ -74,13 +74,34 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token payload"
         )
-    
+
+    if payload.get("token_type") == "mcp_api_key":
+        jti = payload.get("jti")
+        if not jti:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid MCP API key",
+            )
+        from uuid import UUID
+        from src.database.connection import async_session_maker
+        from src.database.models import Tenant
+
+        async with async_session_maker() as session:
+            tenant = await session.get(Tenant, UUID(str(tenant_id)))
+            revoked = set(((tenant.context if tenant else None) or {}).get("revoked_mcp_jtis") or [])
+            if tenant is None or jti in revoked:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="MCP API key has been revoked",
+                )
+
     return {
         "user_id": user_id,
         "tenant_id": tenant_id,
         "email": payload.get("email"),
         "role": payload.get("role"),
         "impersonated_by": payload.get("impersonated_by"),
+        "token_type": payload.get("token_type"),
     }
 
 

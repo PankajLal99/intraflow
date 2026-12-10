@@ -17,18 +17,30 @@ class MetaWhatsAppClient:
         access_token: Optional[str] = None,
         phone_number_id: Optional[str] = None,
         api_version: Optional[str] = None,
+        waba_id: Optional[str] = None,
     ):
         self.access_token = access_token or settings.META_WHATSAPP_TOKEN
         self.phone_number_id = phone_number_id or settings.META_WHATSAPP_PHONE_NUMBER_ID
+        self.waba_id = waba_id or settings.META_WABA_ID
         self.api_version = api_version or settings.META_WHATSAPP_API_VERSION
+
+    @classmethod
+    def from_business(cls, business: Optional[Dict[str, Any]] = None) -> "MetaWhatsAppClient":
+        ctx = business or {}
+        return cls(
+            access_token=str(ctx.get("meta_access_token") or "").strip() or None,
+            phone_number_id=str(ctx.get("meta_phone_number_id") or "").strip() or None,
+            waba_id=str(ctx.get("meta_waba_id") or "").strip() or None,
+        )
 
     async def send_text_message(
         self,
         to: str,
         text: str,
         phone_number_id: Optional[str] = None,
+        recipient_type: str = "individual",
     ) -> Dict[str, Any]:
-        """Send a WhatsApp text message via Meta Cloud API."""
+        """Send a WhatsApp text message via Meta Cloud API (supports individual or v23.0 group)."""
         token = self.access_token
         pnid = phone_number_id or self.phone_number_id
         if not token or not pnid:
@@ -36,11 +48,13 @@ class MetaWhatsAppClient:
                 "Set META_WHATSAPP_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID in agent-orchestrator/.env."
             )
 
+        clean_to = to.replace("@c.us", "")
+        resolved_type = "group" if (recipient_type == "group" or clean_to.endswith("@g.us")) else "individual"
         url = f"https://graph.facebook.com/{self.api_version}/{pnid}/messages"
         payload = {
             "messaging_product": "whatsapp",
-            "recipient_type": "individual",
-            "to": to.replace("@c.us", ""),
+            "recipient_type": resolved_type,
+            "to": clean_to,
             "type": "text",
             "text": {"preview_url": False, "body": text},
         }
@@ -103,7 +117,7 @@ class MetaWhatsAppClient:
     async def list_templates(self, waba_id: Optional[str] = None) -> list[Dict[str, Any]]:
         """Fetch approved message templates from Meta WABA, or return [] if unavailable."""
         token = self.access_token
-        account_id = waba_id or settings.META_WABA_ID
+        account_id = waba_id or self.waba_id or settings.META_WABA_ID
         if not token or not account_id:
             return []
         url = f"https://graph.facebook.com/{self.api_version}/{account_id}/message_templates"
@@ -125,7 +139,7 @@ class MetaWhatsAppClient:
     ) -> Dict[str, Any]:
         """Submit a new WhatsApp message template to Meta WABA."""
         token = self.access_token
-        account_id = waba_id or settings.META_WABA_ID
+        account_id = waba_id or self.waba_id or settings.META_WABA_ID
         if not token or not account_id:
             raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WABA_ID in agent-orchestrator/.env.")
 
@@ -210,7 +224,7 @@ class MetaWhatsAppClient:
         """Execute any Meta WhatsApp Cloud / Graph API operation dynamically."""
         token = self.access_token
         pnid = phone_number_id or self.phone_number_id
-        resolved_waba = waba_id or settings.META_WABA_ID
+        resolved_waba = waba_id or self.waba_id or settings.META_WABA_ID
         if not token:
             raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
 
@@ -284,8 +298,9 @@ class MetaWhatsAppClient:
         filename: str = "",
         caption: str = "",
         phone_number_id: Optional[str] = None,
+        recipient_type: str = "individual",
     ) -> Dict[str, Any]:
-        """Send an uploaded image or document via Meta WhatsApp Cloud API."""
+        """Send an uploaded image or document via Meta WhatsApp Cloud API (individual or group)."""
         token = self.access_token
         pnid = phone_number_id or self.phone_number_id
         if not token or not pnid:
@@ -294,15 +309,17 @@ class MetaWhatsAppClient:
         kind = "image" if media_type == "image" else "document"
         media_obj: Dict[str, Any] = {"id": media_id}
         if caption.strip():
-            media_obj["caption"] = caption.strip()
+            media_obj["caption"] = caption.strip()[:1024]
         if kind == "document" and filename:
             media_obj["filename"] = filename
 
+        clean_to = to.replace("@c.us", "")
+        resolved_type = "group" if (recipient_type == "group" or clean_to.endswith("@g.us")) else "individual"
         url = f"https://graph.facebook.com/{self.api_version}/{pnid}/messages"
         payload = {
             "messaging_product": "whatsapp",
-            "recipient_type": "individual",
-            "to": to.replace("@c.us", ""),
+            "recipient_type": resolved_type,
+            "to": clean_to,
             "type": kind,
             kind: media_obj,
         }
@@ -389,7 +406,7 @@ class MetaWhatsAppClient:
     async def list_flows(self, waba_id: Optional[str] = None) -> list[Dict[str, Any]]:
         """List WhatsApp Flows configured in Meta WABA."""
         token = self.access_token
-        account_id = waba_id or settings.META_WABA_ID
+        account_id = waba_id or self.waba_id or settings.META_WABA_ID
         if not token or not account_id:
             return []
         url = f"https://graph.facebook.com/{self.api_version}/{account_id}/flows"
@@ -410,7 +427,7 @@ class MetaWhatsAppClient:
         import json as _json
 
         token = self.access_token
-        account_id = waba_id or settings.META_WABA_ID
+        account_id = waba_id or self.waba_id or settings.META_WABA_ID
         if not token or not account_id:
             raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WABA_ID in agent-orchestrator/.env.")
 
@@ -497,7 +514,7 @@ class MetaWhatsAppClient:
         """Execute any Meta WhatsApp Cloud / Graph API operation dynamically."""
         token = self.access_token
         pnid = phone_number_id or self.phone_number_id
-        resolved_waba = waba_id or settings.META_WABA_ID
+        resolved_waba = waba_id or self.waba_id or settings.META_WABA_ID
         if not token:
             raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
 
@@ -596,7 +613,7 @@ class MetaWhatsAppClient:
         """Execute any Meta WhatsApp Cloud / Graph API operation dynamically."""
         token = self.access_token
         pnid = phone_number_id or self.phone_number_id
-        resolved_waba = waba_id or settings.META_WABA_ID
+        resolved_waba = waba_id or self.waba_id or settings.META_WABA_ID
         if not token:
             raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
 
@@ -677,7 +694,7 @@ class MetaWhatsAppClient:
         """Execute any Meta WhatsApp Cloud / Graph API operation dynamically."""
         token = self.access_token
         pnid = phone_number_id or self.phone_number_id
-        resolved_waba = waba_id or settings.META_WABA_ID
+        resolved_waba = waba_id or self.waba_id or settings.META_WABA_ID
         if not token:
             raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
 
@@ -785,7 +802,7 @@ class MetaWhatsAppClient:
         """Execute any Meta WhatsApp Cloud / Graph API operation dynamically."""
         token = self.access_token
         pnid = phone_number_id or self.phone_number_id
-        resolved_waba = waba_id or settings.META_WABA_ID
+        resolved_waba = waba_id or self.waba_id or settings.META_WABA_ID
         if not token:
             raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
 

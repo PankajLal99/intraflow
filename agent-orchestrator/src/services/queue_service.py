@@ -174,11 +174,14 @@ async def _persist_whatsapp_turn(
     menu_options: list[str] | None = None,
     pending_query: str | None = None,
     session_state: Dict[str, Any] | None = None,
+    reason: str = "",
+    flagged: bool = False,
 ) -> tuple[str, str | None]:
     """Persist contact, conversation, messages, and optional workflow execution."""
     import uuid
     from datetime import datetime
     from sqlalchemy import select, and_
+    from sqlalchemy.orm.attributes import flag_modified
     from src.database.models import (
         User,
         Conversation,
@@ -244,6 +247,11 @@ async def _persist_whatsapp_turn(
             extra_metadata={
                 "workflow": workflow_name,
                 "blocked": blocked,
+                "reason": reason,
+                "flagged": bool(flagged or blocked),
+                "flag_reason": reason if (flagged or blocked) else "",
+                "flagged_at": datetime.utcnow().isoformat() if (flagged or blocked) else None,
+                "flagged_resolved": False,
                 "source": "whatsapp",
                 "tags": auto_tags,
                 "pending_node_id": next_node_id,
@@ -259,6 +267,13 @@ async def _persist_whatsapp_turn(
         if workflow_name:
             meta["workflow"] = workflow_name
         meta["blocked"] = blocked
+        if reason:
+            meta["reason"] = reason
+        if flagged or blocked:
+            meta["flagged"] = True
+            meta["flag_reason"] = reason or "flagged_turn"
+            meta["flagged_at"] = datetime.utcnow().isoformat()
+            meta["flagged_resolved"] = False
         meta["tags"] = _auto_tag_conversation(
             meta.get("tags") or [],
             inbound_body,
@@ -274,6 +289,7 @@ async def _persist_whatsapp_turn(
             meta["last_products"] = session_state.get("last_products", [])
             meta["last_query"] = session_state.get("last_query", "")
         conversation.extra_metadata = meta
+        flag_modified(conversation, "extra_metadata")
 
     session.add(
         Message(
@@ -592,10 +608,13 @@ async def execute_inbound_message(
             cta_buttons = res_meta["cta_buttons"]
         if res_meta.get("template_dispatch"):
             template_dispatch = res_meta["template_dispatch"]
-        if res_meta.get("blocked"):
+        guard_mode = str(business.get("parent_guard_mode") or "fast_hybrid").lower()
+        if res_meta.get("blocked") and guard_mode != "monitor_only":
             blocked = True
             execution_status = "blocked"
             reason = str(res_meta.get("reason") or "off_scope")
+        elif res_meta.get("blocked") and not reason.startswith("monitored:"):
+            reason = f"monitored:{res_meta.get('reason') or 'off_scope'}"
         message_queue_counter.labels(status="blocked" if blocked else "processed").inc()
 
     openwa_sent = False
@@ -604,7 +623,7 @@ async def execute_inbound_message(
             if message_data.get("provider") == "meta":
                 from src.services.meta_whatsapp_client import MetaWhatsAppClient
 
-                meta_client = MetaWhatsAppClient()
+                meta_client = MetaWhatsAppClient.from_business(business)
                 for idx, chunk in enumerate(replies_list):
                     chunk = _re.sub(r"\*\*(.+?)\*\*", r"*\1*", chunk)
                     if idx > 0:
@@ -696,6 +715,12 @@ async def execute_inbound_message(
                 menu_options=menu_options,
                 pending_query=next_pending_query,
                 session_state=next_session_state,
+                reason=reason,
+                flagged=bool(
+                    blocked
+                    or reason.startswith("monitored:")
+                    or (active_workflows and not workflow and not is_greeting_turn)
+                ),
             )
 
     logger.info(f"Message {message_id} processed (blocked={blocked}, openwa_sent={openwa_sent})")
@@ -836,7 +861,7 @@ async def send_expiring_conversation_reminders(
                 try:
                     from src.services.meta_whatsapp_client import MetaWhatsAppClient
 
-                    await MetaWhatsAppClient().send_interactive_menu(
+                    await MetaWhatsAppClient.from_business(biz).send_interactive_menu(
                         to=phone,
                         body_text=text,
                         options=opts,
@@ -888,4 +913,64 @@ async def start_expiry_reminder_worker(interval_seconds: int = 1800):
             break
         except Exception as exc:
             logger.warning("Expiry reminder worker error: %s", exc)
+            await asyncio.sleep(60)
+
+
+async def run_morning_stock_updates_once() -> Dict[str, Any]:
+    """Trigger daily 10:00 AM IST stock updates on workspaces connected to inventory-manager-mcp."""
+    from sqlalchemy import select
+    from src.database.connection import async_session_maker
+    from src.database.models import Tenant
+    from src.services.client_mcp_service import ClientMCPClient, mint_client_mcp_jwt
+
+    dispatched: list[Dict[str, Any]] = []
+    async with async_session_maker() as session:
+        tenants = (await session.execute(select(Tenant))).scalars().all()
+        for tenant in tenants:
+            mcp_cfg = dict((tenant.context or {}).get("client_mcp") or {})
+            if not mcp_cfg.get("url") or not mcp_cfg.get("secret"):
+                continue
+            try:
+                tok = mint_client_mcp_jwt(
+                    secret=mcp_cfg["secret"],
+                    tenant_id=str(mcp_cfg.get("tenant_id") or "inventory-manager"),
+                    issuer=str(mcp_cfg.get("issuer") or "intraflow"),
+                    audience=str(mcp_cfg.get("audience") or "inventory-manager-mcp"),
+                    subject="morning-stock-scheduler",
+                    is_customer=True,
+                    customer_id="scheduler",
+                    customer_name="IntraFlow 10AM Scheduler",
+                    store_id=mcp_cfg.get("store_id") or 1,
+                    permissions=["products", "admin_waba"],
+                )
+                res = await ClientMCPClient(mcp_cfg["url"], tok, timeout=20.0).call_tool(
+                    "dispatch_morning_stock_updates",
+                    {"only_due_morning": True, "dry_run": False},
+                )
+                dispatched.append({"tenant": tenant.slug, "result": res})
+            except Exception as exc:
+                logger.debug("Morning stock check skipped/failed for %s: %s", tenant.slug, exc)
+    return {"checked": len(dispatched), "dispatched": dispatched}
+
+
+async def start_morning_stock_worker(poll_seconds: int = 60):
+    """Background scheduler firing daily at 10:00 AM IST (Asia/Kolkata)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    last_fired_date = ""
+    logger.info("Starting 10:00 AM IST morning stock update worker")
+    while True:
+        try:
+            await asyncio.sleep(poll_seconds)
+            now_ist = datetime.now(ist)
+            today_str = now_ist.date().isoformat()
+            if now_ist.hour == 10 and now_ist.minute < 15 and last_fired_date != today_str:
+                await run_morning_stock_updates_once()
+                last_fired_date = today_str
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Morning stock worker error: %s", exc)
             await asyncio.sleep(60)

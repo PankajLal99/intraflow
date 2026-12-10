@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.agents.parent_agent import review_outbound
 from src.auth.jwt import get_current_user
 from src.database.connection import get_db
-from src.database.models import Conversation, ConversationStatus, Message, User
+from src.database.models import Conversation, ConversationStatus, Message, Tenant, User
 
 logger = logging.getLogger(__name__)
 
@@ -334,13 +334,13 @@ async def send_message(
     text_to_send = caption or (filename and f"Sent {filename}") or ""
     if recipient and (text_to_send or payload) and conversation.session_id not in {"workflow-test", "simulator"}:
         try:
-            from src.config.settings import settings
-            if settings.META_WHATSAPP_TOKEN and (
-                conversation.session_id == settings.META_WHATSAPP_PHONE_NUMBER_ID
+            tenant = await db.get(Tenant, tenant_id)
+            from src.services.meta_whatsapp_client import MetaWhatsAppClient
+            meta_client = MetaWhatsAppClient.from_business(tenant.context if tenant else None)
+            if meta_client.access_token and (
+                conversation.session_id == meta_client.phone_number_id
                 or (conversation.session_id or "").isdigit()
             ):
-                from src.services.meta_whatsapp_client import MetaWhatsAppClient
-                meta_client = MetaWhatsAppClient()
                 if payload and attachment:
                     media_id = await meta_client.upload_media(
                         payload=payload,

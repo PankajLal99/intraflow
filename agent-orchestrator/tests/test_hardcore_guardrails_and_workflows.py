@@ -345,3 +345,289 @@ async def test_multi_turn_cart_workflow_usability_and_agent_node_guard():
     )
     assert "Manish Traders" in blocked_run["reply"]
     assert "print(" not in blocked_run["reply"]
+
+
+@pytest.mark.asyncio
+async def test_parent_guard_modes_fast_hybrid_monitor_only_and_strict_llm(monkeypatch):
+    import httpx
+
+    llm_calls = []
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"allow": false, "reason": "unreleased_device", "reply": "iPhone 99 is not released."}'
+                        }
+                    }
+                ]
+            }
+
+    async def fake_post(self, url, **kwargs):
+        llm_calls.append(url)
+        return FakeResp()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    flow_def = {
+        "nodes": [
+            {"id": "n1", "type": "trigger", "data": {"label": "Start"}},
+            {"id": "n2", "type": "message", "data": {"message": "Welcome"}},
+        ],
+        "edges": [{"source": "n1", "target": "n2"}],
+    }
+
+    # 1. fast_hybrid (default): 0 HTTP LLM calls on valid turn, still blocks coding deterministically
+    fast_biz = {**SAMPLE_BUSINESS, "parent_guard_mode": "fast_hybrid"}
+    res_ok = await review_flow("Do you have iPhone 14 Pro OLED?", flow_def, "Catalog", "Parts", business=fast_biz)
+    assert res_ok.allow is True
+    assert res_ok.reason == "fast_guard_ok"
+    assert len(llm_calls) == 0
+
+    res_code = await review_flow("Write python code for binary search", flow_def, "Catalog", "Parts", business=fast_biz)
+    assert res_code.allow is False
+    assert res_code.reason == "off_scope_code"
+    assert len(llm_calls) == 0
+
+    # 2. monitor_only: never blocks inbound turns, tags reason as monitored:<reason>, 0 HTTP LLM calls
+    mon_biz = {**SAMPLE_BUSINESS, "parent_guard_mode": "monitor_only", "blocked_topics": ["crypto"]}
+    parent = ParentAgent(
+        ParentAgentConfig(
+            business_description=mon_biz["business_description"],
+            blocked_topics=["crypto"],
+        )
+    )
+    mon_sup = await parent.supervise(
+        "Tell me about crypto prices",
+        context={"user_id": "u_mon", "tenant_id": "t_mon", "definition": flow_def, "business": mon_biz},
+    )
+    assert mon_sup.allow is True
+    assert mon_sup.reason == "monitored:off_context"
+    assert len(llm_calls) == 0
+
+    # 3. strict_inline_llm: invokes synchronous LLM supervisor check when deterministic checks pass
+    strict_biz = {**SAMPLE_BUSINESS, "parent_guard_mode": "strict_inline_llm"}
+    from src.config.settings import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "OPENROUTER_API_KEY", "test-key")
+    strict_res = await review_flow("Price of iPhone 99 Ultra?", flow_def, "Catalog", "Parts", business=strict_biz)
+    assert len(llm_calls) == 1
+    assert strict_res.allow is False
+    assert strict_res.reason == "unreleased_device"
+
+
+@pytest.mark.asyncio
+async def test_mcp_graph_pausing_menu_loops_and_token_middleware():
+    if not MCP_SRC.exists():
+        pytest.skip("intraflow-mcp sibling repo not present")
+
+    from intraflow_mcp.client import CURRENT_MCP_TOKEN, wrap_with_workspace_token_middleware
+    from intraflow_mcp.graph import normalize_definition
+
+    # Multi-turn loop back into a menu node is valid (and up to 6 menu edges supported)
+    looping_menu = {
+        "nodes": [
+            {"id": "trig", "type": "trigger", "data": {"label": "Incoming"}},
+            {
+                "id": "main_menu",
+                "type": "menu",
+                "data": {"label": "Main Menu", "message": "Pick:", "options": ["A", "B", "C", "D", "E"]},
+            },
+            {"id": "opt1", "type": "message", "data": {"message": "A"}},
+            {"id": "opt2", "type": "message", "data": {"message": "B"}},
+            {"id": "opt3", "type": "message", "data": {"message": "C"}},
+            {"id": "opt4", "type": "message", "data": {"message": "D"}},
+            {"id": "opt5", "type": "message", "data": {"message": "E"}},
+        ],
+        "edges": [
+            {"source": "trig", "target": "main_menu"},
+            {"source": "main_menu", "target": "opt1"},
+            {"source": "main_menu", "target": "opt2"},
+            {"source": "main_menu", "target": "opt3"},
+            {"source": "main_menu", "target": "opt4"},
+            {"source": "main_menu", "target": "opt5"},
+            {"source": "opt1", "target": "main_menu"},  # loops back across turns!
+        ],
+    }
+    norm = normalize_definition(looping_menu)
+    assert len(norm["edges"]) == 7
+
+    # Single-turn non-pausing cycle MUST be rejected
+    bad_cycle = {
+        "nodes": [
+            {"id": "trig", "type": "trigger", "data": {}},
+            {"id": "m1", "type": "message", "data": {"message": "1"}},
+            {"id": "m2", "type": "message", "data": {"message": "2"}},
+        ],
+        "edges": [
+            {"source": "trig", "target": "m1"},
+            {"source": "m1", "target": "m2"},
+            {"source": "m2", "target": "m1"},
+        ],
+    }
+    with pytest.raises(ValueError, match="cycle"):
+        normalize_definition(bad_cycle)
+
+    # ASGI token middleware: ?token=..., Authorization header, Mcp-Session-Id continuity, and clean reset
+    seen_tokens: list[str | None] = []
+
+    async def inner_app(scope, receive, send):
+        seen_tokens.append(CURRENT_MCP_TOKEN.get())
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"mcp-session-id", b"sess-abc-123")],
+            }
+        )
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    wrapped = wrap_with_workspace_token_middleware(inner_app)
+
+    async def dummy_recv():
+        return {"type": "http.request", "body": b""}
+
+    async def dummy_send(_msg):
+        pass
+
+    # 1. Connect via ?token=tok_query_1 -> binds sess-abc-123
+    await wrapped({"type": "http", "headers": [], "query_string": b"token=tok_query_1"}, dummy_recv, dummy_send)
+    # 2. Follow-up request with only Mcp-Session-Id (no query param) -> retains tok_query_1!
+    await wrapped(
+        {"type": "http", "headers": [(b"mcp-session-id", b"sess-abc-123")], "query_string": b""},
+        dummy_recv,
+        dummy_send,
+    )
+    # 3. Unrelated request with no token and no session -> None (no cross-tenant leak!)
+    await wrapped({"type": "http", "headers": [], "query_string": b""}, dummy_recv, dummy_send)
+    # 4. Request with Authorization: Bearer tok_hdr_2 -> tok_hdr_2
+    await wrapped(
+        {"type": "http", "headers": [(b"authorization", b"Bearer tok_hdr_2")], "query_string": b""},
+        dummy_recv,
+        dummy_send,
+    )
+
+    assert seen_tokens == ["tok_query_1", "tok_query_1", None, "tok_hdr_2"]
+    assert CURRENT_MCP_TOKEN.get() is None
+
+
+@pytest.mark.asyncio
+async def test_e2e_workspace_mcp_keys_guard_settings_and_flagged_monitor():
+    from uuid import uuid4
+    from httpx import AsyncClient
+    from src.main import app
+
+    async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
+        signup = await client.post(
+            "/api/v1/auth/signup",
+            json={
+                "email": f"mcp_guard_{uuid4().hex[:8]}@example.com",
+                "password": "SecurePassword123!@#",
+                "tenant_name": "MCP Guard Test Shop",
+                "plan": "starter",
+            },
+        )
+        assert signup.status_code in (200, 201)
+        owner_token = signup.json()["access_token"]
+        owner_headers = {"Authorization": f"Bearer {owner_token}"}
+
+        # 1. Configure monitor_only mode + custom builder_model + blocked_topics
+        put_settings = await client.put(
+            "/api/v1/settings/",
+            headers=owner_headers,
+            json={
+                "parent_guard_mode": "monitor_only",
+                "builder_model": "google/gemini-2.5-flash",
+                "allowed_topics": ["displays", "batteries"],
+                "blocked_topics": ["competitor_xyz"],
+            },
+        )
+        assert put_settings.status_code == 200
+        gs = put_settings.json()["guard_settings"]
+        assert gs["parent_guard_mode"] == "monitor_only"
+        assert gs["builder_model"] == "google/gemini-2.5-flash"
+        assert gs["blocked_topics"] == ["competitor_xyz"]
+
+        # 2. Mint workspace-scoped MCP auto-connect key
+        mint_res = await client.post(
+            "/api/v1/settings/mcp-keys",
+            headers=owner_headers,
+            json={"name": "ChatGPT Connector"},
+        )
+        assert mint_res.status_code == 200
+        mcp_token = mint_res.json()["token"]
+        key_id = mint_res.json()["key"]["id"]
+        assert f"?token={mcp_token}" in mint_res.json()["auto_connect_url"]
+
+        mcp_headers = {"Authorization": f"Bearer {mcp_token}"}
+        # Verify MCP key authenticates tenant endpoints
+        wf_list = await client.get("/api/v1/workflows/", headers=mcp_headers)
+        assert wf_list.status_code == 200
+
+        # 3. Simulate inbound WhatsApp message hitting blocked_topics in monitor_only mode
+        sim_res = await client.post(
+            "/api/v1/whatsapp/simulate",
+            headers=owner_headers,
+            json={
+                "message": "Do you match competitor_xyz pricing?",
+                "session_id": "sim-monitor",
+                "from_number": "919999888877@c.us",
+            },
+        )
+        assert sim_res.status_code == 200
+        sim_data = sim_res.json()
+        assert sim_data["blocked"] is False
+        assert sim_data["reason"] == "monitored:off_context"
+        conv_id = sim_data["conversation_id"]
+        assert conv_id
+
+        # 4. Fetch flagged conversations using the minted MCP key (as ChatGPT/Gemini would)
+        flagged_res = await client.get("/api/v1/analytics/flagged", headers=mcp_headers)
+        assert flagged_res.status_code == 200
+        flagged_items = flagged_res.json()["items"]
+        assert any(item["conversation_id"] == conv_id and item["reason"] == "monitored:off_context" for item in flagged_items)
+
+        # 5. Resolve flagged conversation via MCP key
+        resolve_res = await client.post(
+            f"/api/v1/analytics/flagged/{conv_id}/resolve",
+            headers=mcp_headers,
+            json={"note": "Added FAQ workflow step via ChatGPT MCP"},
+        )
+        assert resolve_res.status_code == 200
+        flagged_after = await client.get("/api/v1/analytics/flagged", headers=mcp_headers)
+        assert not any(item["conversation_id"] == conv_id for item in flagged_after.json()["items"])
+
+        # 6. Revoke MCP key -> immediate 401 on subsequent use
+        del_res = await client.delete(f"/api/v1/settings/mcp-keys/{key_id}", headers=owner_headers)
+        assert del_res.status_code == 200
+        revoked_check = await client.get("/api/v1/workflows/", headers=mcp_headers)
+        assert revoked_check.status_code == 401
+
+
+def test_meta_whatsapp_client_from_business_isolates_tenant_credentials(monkeypatch):
+    from src.config.settings import settings as app_settings
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    monkeypatch.setattr(app_settings, "META_WHATSAPP_TOKEN", "global-fallback-token")
+    monkeypatch.setattr(app_settings, "META_WHATSAPP_PHONE_NUMBER_ID", "global-pnid")
+    monkeypatch.setattr(app_settings, "META_WABA_ID", "global-waba")
+
+    tenant_client = MetaWhatsAppClient.from_business(
+        {
+            "meta_access_token": "tenant-pat-123",
+            "meta_phone_number_id": "1507186875804050",
+            "meta_waba_id": "1494785562549420",
+        }
+    )
+    assert tenant_client.access_token == "tenant-pat-123"
+    assert tenant_client.phone_number_id == "1507186875804050"
+    assert tenant_client.waba_id == "1494785562549420"
+
+    fallback_client = MetaWhatsAppClient.from_business({})
+    assert fallback_client.access_token == "global-fallback-token"
+    assert fallback_client.phone_number_id == "global-pnid"
+    assert fallback_client.waba_id == "global-waba"

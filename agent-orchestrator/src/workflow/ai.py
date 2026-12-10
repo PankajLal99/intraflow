@@ -99,8 +99,9 @@ async def draft_workflow(prompt: str, business: dict | None = None) -> dict:
         )
 
     base_url = settings.OPENROUTER_BASE_URL if settings.OPENROUTER_API_KEY else "https://api.openai.com/v1"
+    chosen_model = str((business or {}).get("builder_model") or "").strip() or settings.LLM_MODEL or "openai/gpt-4o-mini"
     body: dict = {
-        "model": settings.LLM_MODEL or "openai/gpt-4o-mini",
+        "model": chosen_model,
         "temperature": 0.3,
         "max_tokens": 3500,
         "response_format": {"type": "json_object"},

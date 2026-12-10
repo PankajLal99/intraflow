@@ -145,40 +145,51 @@ class ParentAgent:
         
         try:
             business = context.get("business") or _business_from_config(self.config)
+            guard_mode = str((business or {}).get("parent_guard_mode") or "fast_hybrid").lower()
+            monitored_reason: Optional[str] = None
+
             scope_decision = evaluate_system_scope(message, business=business, mode="customer")
             if not scope_decision.allow:
                 self._record_violation(user_id, scope_decision.reason, [scope_decision.category])
-                return SupervisionResult(
-                    allow=False,
-                    reason=scope_decision.reason,
-                    message=scope_decision.reply,
-                    severity="warning",
-                    suggested_action="redirect_to_scope",
-                )
+                if guard_mode == "monitor_only":
+                    monitored_reason = f"monitored:{scope_decision.reason}"
+                else:
+                    return SupervisionResult(
+                        allow=False,
+                        reason=scope_decision.reason,
+                        message=scope_decision.reply,
+                        severity="warning",
+                        suggested_action="redirect_to_scope",
+                    )
 
             if self.config.enable_safety_check:
                 safety_result = await self.check_safety(message)
                 if not safety_result.safe:
                     self._record_violation(user_id, "safety", safety_result.categories)
-                    return SupervisionResult(
-                        allow=False,
-                        reason="safety_violation",
-                        message="This message violates our safety policies. Please keep conversations respectful and appropriate.",
-                        severity="critical"
-                    )
+                    if guard_mode == "monitor_only":
+                        monitored_reason = monitored_reason or "monitored:safety_violation"
+                    else:
+                        return SupervisionResult(
+                            allow=False,
+                            reason="safety_violation",
+                            message="This message violates our safety policies. Please keep conversations respectful and appropriate.",
+                            severity="critical"
+                        )
             
             if self.config.enable_content_filter:
                 content_result = await self.filter_content(message)
                 if not content_result['appropriate']:
                     self._record_violation(user_id, "content", [content_result['reason']])
-                    return SupervisionResult(
-                        allow=False,
-                        reason="inappropriate_content",
-                        message="Please keep the conversation professional and appropriate.",
-                        severity="warning"
-                    )
+                    if guard_mode == "monitor_only":
+                        monitored_reason = monitored_reason or "monitored:inappropriate_content"
+                    else:
+                        return SupervisionResult(
+                            allow=False,
+                            reason="inappropriate_content",
+                            message="Please keep the conversation professional and appropriate.",
+                            severity="warning"
+                        )
             
-            business = context.get("business") or _business_from_config(self.config)
             if self.config.enable_context_check and (context.get("definition") or business):
                 flow_result = await review_flow(
                     message,
@@ -188,7 +199,12 @@ class ParentAgent:
                     business=business,
                 )
                 if not flow_result.allow:
-                    return flow_result
+                    if guard_mode == "monitor_only":
+                        monitored_reason = monitored_reason or f"monitored:{flow_result.reason}"
+                    else:
+                        return flow_result
+                elif flow_result.reason.startswith("monitored:"):
+                    monitored_reason = monitored_reason or flow_result.reason
             
             if self.config.enable_rate_limiting:
                 rate_result = self.check_rate_limit(user_id)
@@ -202,12 +218,15 @@ class ParentAgent:
             
             rules_result = await self.enforce_business_rules(message, context)
             if not rules_result['compliant']:
-                return SupervisionResult(
-                    allow=False,
-                    reason="business_rule_violation",
-                    message=rules_result['message'],
-                    severity="info"
-                )
+                if guard_mode == "monitor_only":
+                    monitored_reason = monitored_reason or "monitored:business_rule_violation"
+                else:
+                    return SupervisionResult(
+                        allow=False,
+                        reason="business_rule_violation",
+                        message=rules_result['message'],
+                        severity="info"
+                    )
             
             enhanced_context = self._enhance_context(message, context)
             
@@ -215,7 +234,7 @@ class ParentAgent:
             
             return SupervisionResult(
                 allow=True,
-                reason="approved",
+                reason=monitored_reason or "approved",
                 message=None,
                 severity="info",
                 enhanced_context=enhanced_context
@@ -561,8 +580,15 @@ async def review_flow(
     business: Optional[Dict[str, Any]] = None,
 ) -> SupervisionResult:
     """Keep a customer message on this workspace and its workflow."""
+    guard_mode = str((business or {}).get("parent_guard_mode") or "fast_hybrid").lower()
     scope_decision = evaluate_system_scope(message, business=business, mode="customer")
     if not scope_decision.allow:
+        if guard_mode == "monitor_only":
+            return SupervisionResult(
+                allow=True,
+                reason=f"monitored:{scope_decision.reason}",
+                severity="info",
+            )
         return SupervisionResult(
             allow=False,
             reason=scope_decision.reason,
@@ -572,6 +598,8 @@ async def review_flow(
         )
     lowered = message.lower()
     if any(phrase in lowered for phrase in DERAIL_PHRASES):
+        if guard_mode == "monitor_only":
+            return SupervisionResult(allow=True, reason="monitored:derail", severity="info")
         return SupervisionResult(
             allow=False,
             reason="derail",
@@ -580,7 +608,16 @@ async def review_flow(
         )
     blocked = off_context(message, business)
     if blocked:
+        if guard_mode == "monitor_only":
+            return SupervisionResult(allow=True, reason=f"monitored:{blocked.reason}", severity="info")
         return blocked
+
+    if guard_mode != "strict_inline_llm":
+        return SupervisionResult(
+            allow=True,
+            reason="monitored_ok" if guard_mode == "monitor_only" else "fast_guard_ok",
+            severity="info",
+        )
 
     api_key = settings.OPENROUTER_API_KEY or settings.OPENAI_API_KEY
     if not api_key:

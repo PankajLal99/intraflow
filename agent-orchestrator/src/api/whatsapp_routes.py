@@ -458,14 +458,18 @@ async def search_sample_catalog(
 @router.get("/templates")
 async def list_whatsapp_templates(
     current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """List approved Meta WhatsApp templates (live from WABA + built-in previews)."""
     from src.services.meta_whatsapp_client import MetaWhatsAppClient
 
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    meta_client = MetaWhatsAppClient.from_business(tenant.context if tenant else None)
+
     live_templates: List[Dict[str, Any]] = []
     source = "builtin"
     try:
-        live_templates = await MetaWhatsAppClient().list_templates()
+        live_templates = await meta_client.list_templates()
         if live_templates:
             source = "meta"
     except Exception as exc:
@@ -484,12 +488,16 @@ async def list_whatsapp_templates(
 async def create_whatsapp_template(
     request: CreateTemplateRequest,
     current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Create a Meta WhatsApp template (submits to Meta WABA if configured and saves for preview)."""
     from src.services.meta_whatsapp_client import MetaWhatsAppClient
 
     if not request.body_text.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Template body_text is required.")
+
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    meta_client = MetaWhatsAppClient.from_business(tenant.context if tenant else None)
 
     tpl_name = _normalize_template_name(request.name)
     components: List[Dict[str, Any]] = []
@@ -503,7 +511,7 @@ async def create_whatsapp_template(
     meta_note = ""
     tpl_status = "LOCAL_DRAFT"
     try:
-        meta_resp = await MetaWhatsAppClient().create_template(
+        meta_resp = await meta_client.create_template(
             name=tpl_name,
             body_text=request.body_text.strip(),
             category=request.category,
@@ -576,7 +584,7 @@ async def auto_create_templates_from_usecase(
 
     created: List[Dict[str, Any]] = []
     meta_submitted_count = 0
-    meta_client = MetaWhatsAppClient()
+    meta_client = MetaWhatsAppClient.from_business(ctx)
 
     for spec in specs:
         components: List[Dict[str, Any]] = [
@@ -713,14 +721,15 @@ async def send_whatsapp_template(
     db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Send a Meta WhatsApp template message and record it in the conversation."""
-    from src.database.models import Conversation, Message, User
+    from src.database.models import Conversation, Message, Tenant, User
     from src.services.meta_whatsapp_client import MetaWhatsAppClient
-    from src.config.settings import settings
 
     tenant_id = UUID(current_user["tenant_id"])
+    tenant = await db.get(Tenant, tenant_id)
+    meta_client = MetaWhatsAppClient.from_business(tenant.context if tenant else None)
     conversation = None
     recipient = (request.to or "").strip()
-    phone_number_id = settings.META_WHATSAPP_PHONE_NUMBER_ID or None
+    phone_number_id = meta_client.phone_number_id or None
 
     if request.conversation_id:
         conversation = await db.get(Conversation, UUID(request.conversation_id))
@@ -738,7 +747,7 @@ async def send_whatsapp_template(
     delivered = False
     delivery_error = None
     try:
-        await MetaWhatsAppClient().send_template_message(
+        await meta_client.send_template_message(
             to=recipient,
             template_name=request.template_name,
             language_code=request.language_code,
@@ -811,12 +820,15 @@ async def meta_openapi_search(
 @router.get("/flows")
 async def list_wa_flows(
     current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """List Meta WhatsApp Flows registered on the configured WABA."""
     from src.services.meta_whatsapp_client import MetaWhatsAppClient
 
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    meta_client = MetaWhatsAppClient.from_business(tenant.context if tenant else None)
     try:
-        flows = await MetaWhatsAppClient().list_flows()
+        flows = await meta_client.list_flows()
         return {"source": "meta", "flows": flows}
     except Exception as exc:
         return {"source": "fallback", "flows": [], "note": str(exc)}
@@ -826,12 +838,15 @@ async def list_wa_flows(
 async def create_wa_flow(
     request: CreateWaFlowRequest,
     current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Create a Meta WhatsApp Flow (and optionally upload its flow.json)."""
     from src.services.meta_whatsapp_client import MetaWhatsAppClient
 
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    meta_client = MetaWhatsAppClient.from_business(tenant.context if tenant else None)
     try:
-        created = await MetaWhatsAppClient().create_flow(
+        created = await meta_client.create_flow(
             name=request.name,
             categories=request.categories,
             flow_json=request.flow_json,
@@ -845,12 +860,15 @@ async def create_wa_flow(
 async def send_wa_flow(
     request: SendWaFlowRequest,
     current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Send an interactive Meta WhatsApp Flow to a customer."""
     from src.services.meta_whatsapp_client import MetaWhatsAppClient
 
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    meta_client = MetaWhatsAppClient.from_business(tenant.context if tenant else None)
     try:
-        res = await MetaWhatsAppClient().send_flow_message(
+        res = await meta_client.send_flow_message(
             to=request.to,
             flow_id=request.flow_id,
             body_text=request.body_text,
@@ -861,3 +879,192 @@ async def send_wa_flow(
         return {"delivered": True, "response": res}
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+class GroupDispatchRequest(BaseModel):
+    event_type: str = "group_broadcast"
+    group_name: str = ""
+    group_jid: str = ""
+    group_link: str = ""
+    tag: str = "general"
+    fallback_phone: str = ""
+    message: str
+    image_base64: Optional[str] = None
+    image_filename: str = "credit-invoice.png"
+    dry_run: bool = False
+
+
+@router.post("/groups/dispatch")
+async def dispatch_whatsapp_group_event(
+    request: GroupDispatchRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Dispatch a text message or PNG image (e.g. attendance check-in, 10 AM stock update,
+    payment reminder, or rendered Credit Invoice PNG) to a WhatsApp Business Group or fallback phone.
+    """
+    import base64
+    import re
+    import uuid
+    from src.agents.parent_agent import _local_outbound_block
+    from src.config.settings import settings
+    from src.database.models import Conversation, ConversationStatus, Message, Tenant, User
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    safety_err = _local_outbound_block(request.message, request.image_filename if request.image_base64 else "")
+    if safety_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=safety_err)
+
+    image_bytes: Optional[bytes] = None
+    if request.image_base64:
+        try:
+            image_bytes = base64.b64decode(request.image_base64)
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid base64 image payload.") from exc
+        if len(image_bytes) > 5_000_000:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Image exceeds 5 MB limit.")
+
+    tenant_id = UUID(current_user["tenant_id"])
+    tenant = await db.get(Tenant, tenant_id)
+    t_ctx = dict((tenant.context if tenant else None) or {})
+    meta_client = MetaWhatsAppClient.from_business(t_ctx)
+
+    raw_jid = (request.group_jid or "").strip()
+    raw_phone = re.sub(r"\D", "", request.fallback_phone or "")
+    if len(raw_phone) == 10 and raw_phone[0] in "6789":
+        raw_phone = f"91{raw_phone}"
+
+    target = raw_jid or raw_phone
+    is_group_target = bool(raw_jid and (raw_jid.endswith("@g.us") or not raw_jid.isdigit()))
+    delivery_status = "dry_run" if request.dry_run else "queued_intraflow"
+    provider_resp: Dict[str, Any] = {}
+
+    if not request.dry_run and target and meta_client.access_token and meta_client.phone_number_id:
+        rec_type = "group" if is_group_target else "individual"
+        try:
+            if image_bytes:
+                media_id = await meta_client.upload_media(
+                    payload=image_bytes,
+                    filename=request.image_filename or "invoice.png",
+                    content_type="image/png",
+                )
+                provider_resp = await meta_client.send_media_message(
+                    to=target,
+                    media_id=media_id,
+                    media_type="image",
+                    filename=request.image_filename or "invoice.png",
+                    caption=request.message,
+                    recipient_type=rec_type,
+                )
+            else:
+                provider_resp = await meta_client.send_text_message(
+                    to=target,
+                    text=request.message,
+                    recipient_type=rec_type,
+                )
+            delivery_status = "sent"
+        except Exception as send_exc:
+            if is_group_target and raw_phone:
+                try:
+                    if image_bytes:
+                        media_id = await meta_client.upload_media(
+                            payload=image_bytes,
+                            filename=request.image_filename or "invoice.png",
+                            content_type="image/png",
+                        )
+                        provider_resp = await meta_client.send_media_message(
+                            to=raw_phone,
+                            media_id=media_id,
+                            media_type="image",
+                            filename=request.image_filename or "invoice.png",
+                            caption=request.message,
+                            recipient_type="individual",
+                        )
+                    else:
+                        provider_resp = await meta_client.send_text_message(
+                            to=raw_phone,
+                            text=request.message,
+                            recipient_type="individual",
+                        )
+                    delivery_status = "sent"
+                    target = raw_phone
+                except Exception as fb_exc:
+                    provider_resp = {"queued": True, "meta_note": str(fb_exc)[:260]}
+            else:
+                provider_resp = {"queued": True, "meta_note": str(send_exc)[:260]}
+
+    wa_key = f"grp:{raw_jid or request.group_name or raw_phone or 'broadcast'}"[:90]
+    scoped_wa = f"{wa_key}#{str(tenant_id)[:8]}"
+    contact = (
+        await db.execute(select(User).where(User.tenant_id == tenant_id, User.whatsapp_id == scoped_wa))
+    ).scalar_one_or_none()
+    if contact is None:
+        contact = User(
+            tenant_id=tenant_id,
+            whatsapp_id=scoped_wa,
+            phone_number=(raw_phone or raw_jid or "group")[:20],
+            name=(request.group_name or f"WABA Group ({request.tag})")[:200],
+        )
+        db.add(contact)
+        await db.flush()
+
+    conv = (
+        await db.execute(
+            select(Conversation)
+            .where(
+                Conversation.tenant_id == tenant_id,
+                Conversation.user_id == contact.id,
+                Conversation.session_id == "waba-group-dispatch",
+            )
+            .order_by(Conversation.started_at.desc())
+        )
+    ).scalars().first()
+    if conv is None:
+        conv = Conversation(
+            tenant_id=tenant_id,
+            user_id=contact.id,
+            session_id="waba-group-dispatch",
+            status=ConversationStatus.ACTIVE,
+            message_count=0,
+            extra_metadata={
+                "workflow": f"WABA Group Automation ({request.event_type})",
+                "source": "waba_group_dispatch",
+                "group_name": request.group_name,
+                "group_link": request.group_link,
+                "group_jid": request.group_jid,
+                "tags": [request.tag, request.event_type],
+            },
+        )
+        db.add(conv)
+        await db.flush()
+
+    db.add(
+        Message(
+            tenant_id=tenant_id,
+            conversation_id=conv.id,
+            message_id=f"grp-{uuid.uuid4()}",
+            direction="outbound",
+            content=request.message,
+            extra_metadata={
+                "event_type": request.event_type,
+                "tag": request.tag,
+                "group_name": request.group_name,
+                "group_link": request.group_link,
+                "has_image": bool(image_bytes),
+                "image_bytes": len(image_bytes) if image_bytes else 0,
+                "status": delivery_status,
+            },
+        )
+    )
+    conv.message_count = (conv.message_count or 0) + 1
+    await db.commit()
+
+    return {
+        "status": delivery_status,
+        "event_type": request.event_type,
+        "target": target or request.group_link or request.group_name,
+        "has_image": bool(image_bytes),
+        "conversation_id": str(conv.id),
+        "provider_response": provider_resp,
+    }

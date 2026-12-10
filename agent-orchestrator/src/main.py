@@ -51,14 +51,17 @@ async def lifespan(app: FastAPI):
     from src.auth.bootstrap import ensure_platform_admin
     await ensure_platform_admin()
     
+    from src.services.queue_service import start_morning_stock_worker
     worker_task = asyncio.create_task(start_worker())
     expiry_task = asyncio.create_task(start_expiry_reminder_worker())
-    logger.info("Message queue worker & expiry reminder worker started")
+    stock_task = asyncio.create_task(start_morning_stock_worker())
+    logger.info("Message queue worker, expiry reminder worker & 10AM stock worker started")
     
     yield
     
     worker_task.cancel()
     expiry_task.cancel()
+    stock_task.cancel()
     await close_redis()
     await close_db()
     logger.info("Shutting down IntraFlow Agent Orchestrator")

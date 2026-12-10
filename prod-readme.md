@@ -30,7 +30,7 @@ Last updated: 2026-12-02
 - **URL**: https://intraflow.in/login
 - **Email**: `admin@manishtraders.com`
 - **Password**: `ManishTraders#123`
-- **WhatsApp Phone Number ID**: `1495384036991616` (`+91 91836 35300`)
+- **WhatsApp Phone Number ID**: `1507186875804050` (`+91 91836 35300`, WABA ID: `1494785562549420`)
 - **Connected Client MCP**: `https://inventory-mcp.intraflow.in/mcp` (`tenant_id: inventory-manager`)
 
 ### Workspace: **Intra Techno Solutions** (`/login`)

@@ -195,7 +195,7 @@ async def _dispatch_attendance_to_groups(
     msg = f"{icon} *{label}*\n• Staff: {payload.employee_name}\n• Time: {ts}\n• Store: {store}"
 
     pnid = str(ctx.get("meta_phone_number_id") or "").strip() or None
-    client = MetaWhatsAppClient()
+    client = MetaWhatsAppClient.from_business(ctx)
     results = []
     for target in targets:
         gid = str(target.get("group_id") or "").strip()
@@ -507,7 +507,7 @@ def _run_ai_self_tests(
             "detail": f"Saved automation rule for '{rule.get('group_name', 'group')}' ({rule.get('group_id', '')}).",
         })
     elif intent in {"whatsapp_operation", "send_attendance_event", "list_groups"}:
-        has_token = bool(settings.META_WHATSAPP_TOKEN)
+        has_token = bool(str(ctx.get("meta_access_token") or settings.META_WHATSAPP_TOKEN or "").strip())
         has_pnid = bool(str(ctx.get("meta_phone_number_id") or settings.META_WHATSAPP_PHONE_NUMBER_ID or "").strip())
         checks.append({
             "name": "meta_credentials_verified",
@@ -920,7 +920,7 @@ async def _execute_ai_command_core(
             }
 
         try:
-            api_result = await MetaWhatsAppClient(phone_number_id=pnid).call_graph_api(
+            api_result = await MetaWhatsAppClient.from_business(ctx).call_graph_api(
                 method=str(plan.get("method") or "GET"),
                 path=str(plan.get("path") or ""),
                 params=plan.get("params") if isinstance(plan.get("params"), dict) else None,
@@ -956,7 +956,7 @@ async def _execute_ai_command_core(
         group_name = str(parsed.get("group_name") or "Staff Attendance").strip()[:128]
         phones = [str(p).strip() for p in (parsed.get("phones") or _extract_phones(request.prompt)) if str(p).strip()]
         attendance_auto = bool(parsed.get("attendance_automation", True))
-        client = MetaWhatsAppClient()
+        client = MetaWhatsAppClient.from_business(ctx)
 
         group_id = ""
         invite_link = ""
@@ -1058,7 +1058,7 @@ async def _execute_ai_command_core(
         automations = list(ctx.get("group_automations") or [])
         live_groups: List[Dict[str, Any]] = []
         try:
-            live_groups = await MetaWhatsAppClient().list_groups(phone_number_id=pnid)
+            live_groups = await MetaWhatsAppClient.from_business(ctx).list_groups(phone_number_id=pnid)
         except Exception:
             pass
         lines = [f"• *{a.get('group_name')}* (`{a.get('group_id')}`) — event: `{a.get('event')}`" for a in automations]

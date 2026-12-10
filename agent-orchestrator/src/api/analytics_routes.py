@@ -4,9 +4,11 @@ from datetime import datetime, timedelta
 from typing import Dict
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from src.auth.jwt import get_current_user
 from src.config.settings import settings
@@ -49,6 +51,7 @@ async def workspace_analytics(
         select(Conversation).where(Conversation.tenant_id == tenant_id)
     )).scalars().all())
     steered = 0
+    flagged_unresolved = 0
     by_name: dict[str, int] = {}
     blocked_reasons: dict[str, int] = {}
     for conversation in conversations:
@@ -57,6 +60,11 @@ async def workspace_analytics(
             steered += 1
             reason_key = str(meta.get("reason") or "off_context")
             blocked_reasons[reason_key] = blocked_reasons.get(reason_key, 0) + 1
+        elif meta.get("flagged") and str(meta.get("flag_reason") or "").startswith("monitored:"):
+            reason_key = str(meta.get("flag_reason"))
+            blocked_reasons[reason_key] = blocked_reasons.get(reason_key, 0) + 1
+        if (meta.get("blocked") or meta.get("flagged")) and not meta.get("flagged_resolved"):
+            flagged_unresolved += 1
         name = meta.get("workflow") or "No workflow"
         by_name[name] = by_name.get(name, 0) + 1
 
@@ -156,6 +164,7 @@ async def workspace_analytics(
         ],
         "guardrails": {
             "total_blocked": sum(blocked_reasons.values()) if blocked_reasons else steered,
+            "flagged_unresolved": flagged_unresolved,
             "by_reason": blocked_reasons,
         },
         "ai_workspace": {
@@ -290,4 +299,104 @@ async def live_telemetry(
         },
         "agents": list(agent_stats.values()),
         "recent_runs": recent_runs,
+    }
+
+
+class FlaggedResolveRequest(BaseModel):
+    note: str = ""
+
+
+@router.get("/flagged")
+async def list_flagged_conversations(
+    include_resolved: bool = False,
+    limit: int = 30,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List blocked, monitored-warning, or unmatched conversations for async AI/admin review."""
+    tenant_id = UUID(current_user["tenant_id"])
+    safe_limit = max(1, min(int(limit or 30), 100))
+    rows = (
+        await db.execute(
+            select(Conversation, User)
+            .outerjoin(User, User.id == Conversation.user_id)
+            .where(Conversation.tenant_id == tenant_id)
+            .order_by(Conversation.started_at.desc())
+            .limit(250)
+        )
+    ).all()
+
+    items = []
+    for conv, contact in rows:
+        meta = dict(conv.extra_metadata or {})
+        is_flagged = bool(meta.get("blocked") or meta.get("flagged"))
+        if not is_flagged:
+            continue
+        is_resolved = bool(meta.get("flagged_resolved"))
+        if is_resolved and not include_resolved:
+            continue
+
+        msg_rows = list(
+            (
+                await db.execute(
+                    select(Message)
+                    .where(Message.conversation_id == conv.id)
+                    .order_by(Message.created_at.desc())
+                    .limit(4)
+                )
+            ).scalars().all()
+        )
+        recent_messages = [
+            {
+                "direction": m.direction,
+                "content": m.content,
+                "created_at": f"{m.created_at.isoformat()}Z" if m.created_at else None,
+            }
+            for m in reversed(msg_rows)
+        ]
+        items.append(
+            {
+                "conversation_id": str(conv.id),
+                "contact_name": (contact.name if contact else None) or "WhatsApp Contact",
+                "phone_number": (contact.phone_number if contact else None) or "",
+                "workflow": meta.get("workflow") or "Unmatched / Orchestrator",
+                "blocked": bool(meta.get("blocked")),
+                "reason": str(meta.get("flag_reason") or meta.get("reason") or "unmatched_workflow"),
+                "flagged_at": meta.get("flagged_at") or (f"{conv.started_at.isoformat()}Z" if conv.started_at else None),
+                "resolved": is_resolved,
+                "resolution_note": meta.get("resolution_note") or "",
+                "tags": list(meta.get("tags") or []),
+                "recent_messages": recent_messages,
+            }
+        )
+        if len(items) >= safe_limit:
+            break
+
+    return {"count": len(items), "items": items}
+
+
+@router.post("/flagged/{conversation_id}/resolve")
+async def resolve_flagged_conversation(
+    conversation_id: UUID,
+    request: FlaggedResolveRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Mark a flagged conversation as reviewed/resolved (optionally after updating a workflow via MCP)."""
+    tenant_id = UUID(current_user["tenant_id"])
+    conv = await db.get(Conversation, conversation_id)
+    if conv is None or conv.tenant_id != tenant_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    meta = dict(conv.extra_metadata or {})
+    meta["flagged_resolved"] = True
+    meta["resolved_at"] = datetime.utcnow().isoformat()
+    meta["resolution_note"] = (request.note or "").strip()[:300]
+    conv.extra_metadata = meta
+    flag_modified(conv, "extra_metadata")
+    await db.commit()
+    return {
+        "resolved": True,
+        "conversation_id": str(conv.id),
+        "resolution_note": meta["resolution_note"],
     }

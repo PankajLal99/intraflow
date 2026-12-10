@@ -134,8 +134,9 @@ Analyze the message and provide the intent, confidence (0-1), and appropriate ag
             if "Customer question:" in message:
                 raw_msg = message.split("Customer question:", 1)[1].split("\n", 1)[0].strip()
 
+            guard_mode = str(business.get("parent_guard_mode") or "fast_hybrid").lower()
             scope_check = evaluate_system_scope(raw_msg, business=business, mode="customer")
-            if not scope_check.allow:
+            if not scope_check.allow and not (guard_mode == "monitor_only" and scope_check.reason == "off_context"):
                 return {
                     "success": False,
                     "response": scope_check.reply,

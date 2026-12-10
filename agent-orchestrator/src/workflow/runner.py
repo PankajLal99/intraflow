@@ -268,8 +268,9 @@ async def _run_agent_node(
     from src.agents.scope_guard import evaluate_system_scope, sanitize_agent_output
     from src.config.settings import settings
 
+    guard_mode = str((business or {}).get("parent_guard_mode") or "fast_hybrid").lower()
     scope_dec = evaluate_system_scope(message, business=business, mode="customer")
-    if not scope_dec.allow:
+    if not scope_dec.allow and not (guard_mode == "monitor_only" and scope_dec.reason == "off_context"):
         return scope_dec.reply
 
     agent_type = str(data.get("agent_type") or "general").lower()
@@ -661,6 +662,24 @@ async def run_workflow_async(
                     args = dict(data.get("arguments") or {})
                     if tool_name == "search_products" and "search" not in args:
                         args["search"] = message.strip()[:120] or "a"
+                    base_perms = list(mcp_cfg.get("default_permissions") or ["products"])
+                    if tool_name in {
+                        "list_waba_groups",
+                        "create_or_update_waba_group",
+                        "link_customer_waba_group",
+                        "link_catalog_waba_group",
+                        "sync_mt_employees",
+                        "get_stock_update_preview",
+                        "dispatch_morning_stock_updates",
+                        "create_payment_reminder",
+                        "list_due_payment_reminders",
+                        "send_payment_reminder",
+                        "notify_attendance_checkin",
+                        "send_credit_invoice_image_to_group",
+                        "list_categories_and_brands",
+                        "search_customers",
+                    } and "admin_waba" not in base_perms:
+                        base_perms.append("admin_waba")
                     jwt_tok = mint_client_mcp_jwt(
                         secret=secret,
                         tenant_id=str(mcp_cfg.get("tenant_id") or "default"),
@@ -671,7 +690,7 @@ async def run_workflow_async(
                         customer_id="public-catalog",
                         customer_name="WhatsApp Visitor",
                         store_id=mcp_cfg.get("store_id"),
-                        permissions=list(mcp_cfg.get("default_permissions") or ["products"]),
+                        permissions=base_perms,
                     )
                     mcp_client = ClientMCPClient(mcp_url, jwt_tok)
                     if tool_name == "search_products":

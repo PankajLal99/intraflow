@@ -156,7 +156,7 @@ async def build_workflow_on_the_fly(
                         "X-Title": "IntraFlow Agentic Builder",
                     },
                     json={
-                        "model": settings.LLM_MODEL or "openai/gpt-4o-mini",
+                        "model": str(ctx.get("builder_model") or "").strip() or settings.LLM_MODEL or "openai/gpt-4o-mini",
                         "temperature": 0.2,
                         "response_format": {"type": "json_object"},
                         "messages": [
@@ -222,3 +222,71 @@ async def build_workflow_on_the_fly(
         "mcp_tools_discovered": [t["name"] for t in mcp_tools],
         "meta_openapi_refs": openapi_refs,
     }
+
+
+class ClientMCPCallRequest(BaseModel):
+    tool_name: str
+    arguments: dict = {}
+
+
+def _mint_operator_client_mcp_token(mcp_cfg: dict, subject: str = "operator-mcp-bridge") -> str:
+    from src.services.client_mcp_service import mint_client_mcp_jwt
+
+    perms = list(dict.fromkeys([*(mcp_cfg.get("default_permissions") or ["products", "cart"]), "admin_waba"]))
+    return mint_client_mcp_jwt(
+        secret=mcp_cfg["secret"],
+        tenant_id=str(mcp_cfg.get("tenant_id") or "inventory-manager"),
+        issuer=str(mcp_cfg.get("issuer") or "intraflow"),
+        audience=str(mcp_cfg.get("audience") or "inventory-manager-mcp"),
+        subject=subject,
+        is_customer=True,
+        customer_id="operator-admin",
+        customer_name="Workspace Operator",
+        store_id=mcp_cfg.get("store_id") or 1,
+        permissions=perms,
+    )
+
+
+@router.get("/client-mcp/tools")
+async def list_workspace_client_mcp_tools(
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Discover all tools exposed by this workspace's connected Client MCP (e.g. inventory-manager-mcp)."""
+    from src.services.client_mcp_service import ClientMCPClient
+
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+    mcp_cfg = dict((tenant.context or {}).get("client_mcp") or {})
+    if not mcp_cfg.get("url") or not mcp_cfg.get("secret"):
+        return {"configured": False, "tools": []}
+    tok = _mint_operator_client_mcp_token(mcp_cfg, subject=f"user:{current_user['user_id']}")
+    tools = await ClientMCPClient(mcp_cfg["url"], tok, timeout=15.0).list_tools()
+    return {"configured": True, "server_name": mcp_cfg.get("name") or "client-mcp", "url": mcp_cfg["url"], "tools": tools}
+
+
+@router.post("/client-mcp/call")
+async def call_workspace_client_mcp_tool(
+    request: ClientMCPCallRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Invoke a tool on this workspace's connected Client MCP (e.g. inventory-manager-mcp) with operator WABA scope."""
+    from src.services.client_mcp_service import ClientMCPClient
+
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+    mcp_cfg = dict((tenant.context or {}).get("client_mcp") or {})
+    if not mcp_cfg.get("url") or not mcp_cfg.get("secret"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No client_mcp configured on this workspace.")
+    tok = _mint_operator_client_mcp_token(mcp_cfg, subject=f"user:{current_user['user_id']}")
+    try:
+        result = await ClientMCPClient(mcp_cfg["url"], tok, timeout=25.0).call_tool(
+            request.tool_name,
+            request.arguments or {},
+        )
+        return {"ok": True, "tool_name": request.tool_name, "result": result}
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
