@@ -946,64 +946,113 @@ async def dispatch_whatsapp_group_event(
     if len(raw_phone) == 10 and raw_phone[0] in "6789":
         raw_phone = f"91{raw_phone}"
 
-    target = raw_jid or raw_phone
-    is_group_target = bool(raw_jid and (raw_jid.endswith("@g.us") or not raw_jid.isdigit()))
+    # Match saved workspace group automation (for member-phone fallback when Meta group is local/pending)
+    saved_groups = list(t_ctx.get("group_automations") or [])
+    matched_saved: Optional[Dict[str, Any]] = None
+    for sg in saved_groups:
+        sg_id = str(sg.get("id") or "").strip()
+        sg_gid = str(sg.get("group_id") or "").strip()
+        sg_link = str(sg.get("invite_link") or "").strip()
+        sg_name = str(sg.get("group_name") or "").strip().lower()
+        if (
+            (raw_jid and raw_jid in {sg_id, sg_gid})
+            or (request.group_link and sg_link and request.group_link.strip() == sg_link)
+            or (request.group_name and sg_name and request.group_name.strip().lower() == sg_name)
+        ):
+            matched_saved = sg
+            if not raw_jid and sg_gid:
+                raw_jid = sg_gid
+            break
+
+    member_phones: List[str] = []
+    for p in ([*(matched_saved.get("phones") or [])] if matched_saved else []) + ([raw_phone] if raw_phone else []):
+        digits = re.sub(r"\D", "", str(p or ""))
+        if len(digits) == 10 and digits[0] in "6789":
+            digits = f"91{digits}"
+        if 10 <= len(digits) <= 15 and digits not in member_phones:
+            member_phones.append(digits)
+
+    is_local_placeholder = raw_jid.startswith("local-group-")
+    target = ("" if is_local_placeholder else raw_jid) or (member_phones[0] if member_phones else "")
+    is_group_target = bool(raw_jid and not is_local_placeholder and (raw_jid.endswith("@g.us") or not raw_jid.isdigit()))
     delivery_status = "dry_run" if request.dry_run else "queued_intraflow"
     provider_resp: Dict[str, Any] = {}
 
-    if not request.dry_run and target and meta_client.access_token and meta_client.phone_number_id:
-        rec_type = "group" if is_group_target else "individual"
-        try:
-            if image_bytes:
-                media_id = await meta_client.upload_media(
-                    payload=image_bytes,
-                    filename=request.image_filename or "invoice.png",
-                    content_type="image/png",
-                )
-                provider_resp = await meta_client.send_media_message(
-                    to=target,
-                    media_id=media_id,
-                    media_type="image",
-                    filename=request.image_filename or "invoice.png",
-                    caption=request.message,
-                    recipient_type=rec_type,
-                )
-            else:
-                provider_resp = await meta_client.send_text_message(
-                    to=target,
-                    text=request.message,
-                    recipient_type=rec_type,
-                )
-            delivery_status = "sent"
-        except Exception as send_exc:
-            if is_group_target and raw_phone:
-                try:
-                    if image_bytes:
-                        media_id = await meta_client.upload_media(
-                            payload=image_bytes,
-                            filename=request.image_filename or "invoice.png",
-                            content_type="image/png",
-                        )
-                        provider_resp = await meta_client.send_media_message(
-                            to=raw_phone,
-                            media_id=media_id,
-                            media_type="image",
-                            filename=request.image_filename or "invoice.png",
-                            caption=request.message,
-                            recipient_type="individual",
-                        )
+    async def _send_to_member_phones(phones_list: List[str]) -> Dict[str, Any]:
+        sent_to: List[str] = []
+        errors: List[str] = []
+        uploaded_media_id: Optional[str] = None
+        if image_bytes:
+            uploaded_media_id = await meta_client.upload_media(
+                payload=image_bytes,
+                filename=request.image_filename or "invoice.png",
+                content_type="image/png",
+            )
+        for ph in phones_list:
+            try:
+                if uploaded_media_id:
+                    await meta_client.send_media_message(
+                        to=ph,
+                        media_id=uploaded_media_id,
+                        media_type="image",
+                        filename=request.image_filename or "invoice.png",
+                        caption=request.message,
+                        recipient_type="individual",
+                    )
+                else:
+                    await meta_client.send_text_message(
+                        to=ph,
+                        text=request.message,
+                        recipient_type="individual",
+                    )
+                sent_to.append(ph)
+            except Exception as p_exc:
+                errors.append(f"{ph}: {str(p_exc)[:120]}")
+        return {"sent_to": sent_to, "errors": errors}
+
+    if not request.dry_run and meta_client.access_token and meta_client.phone_number_id:
+        if is_group_target and target:
+            try:
+                if image_bytes:
+                    media_id = await meta_client.upload_media(
+                        payload=image_bytes,
+                        filename=request.image_filename or "invoice.png",
+                        content_type="image/png",
+                    )
+                    provider_resp = await meta_client.send_media_message(
+                        to=target,
+                        media_id=media_id,
+                        media_type="image",
+                        filename=request.image_filename or "invoice.png",
+                        caption=request.message,
+                        recipient_type="group",
+                    )
+                else:
+                    provider_resp = await meta_client.send_text_message(
+                        to=target,
+                        text=request.message,
+                        recipient_type="group",
+                    )
+                delivery_status = "sent"
+            except Exception as send_exc:
+                if member_phones:
+                    fb = await _send_to_member_phones(member_phones)
+                    if fb["sent_to"]:
+                        delivery_status = "sent"
+                        target = ",".join(fb["sent_to"])
+                        provider_resp = {"mode": "member_fallback", **fb}
                     else:
-                        provider_resp = await meta_client.send_text_message(
-                            to=raw_phone,
-                            text=request.message,
-                            recipient_type="individual",
-                        )
-                    delivery_status = "sent"
-                    target = raw_phone
-                except Exception as fb_exc:
-                    provider_resp = {"queued": True, "meta_note": str(fb_exc)[:260]}
+                        provider_resp = {"queued": True, "meta_note": "; ".join(fb["errors"])[:260]}
+                else:
+                    provider_resp = {"queued": True, "meta_note": str(send_exc)[:260]}
+        elif member_phones:
+            fb = await _send_to_member_phones(member_phones)
+            if fb["sent_to"]:
+                delivery_status = "sent"
+                target = ",".join(fb["sent_to"])
+                provider_resp = {"mode": "member_broadcast", **fb}
             else:
-                provider_resp = {"queued": True, "meta_note": str(send_exc)[:260]}
+                provider_resp = {"queued": True, "meta_note": "; ".join(fb["errors"])[:260]}
 
     wa_key = f"grp:{raw_jid or request.group_name or raw_phone or 'broadcast'}"[:90]
     scoped_wa = f"{wa_key}#{str(tenant_id)[:8]}"
@@ -1079,3 +1128,500 @@ async def dispatch_whatsapp_group_event(
         "conversation_id": str(conv.id),
         "provider_response": provider_resp,
     }
+
+
+class WorkspaceGroupCreateRequest(BaseModel):
+    group_name: str
+    description: str = ""
+    join_approval_mode: str = "auto_approve"
+    invite_link: str = ""
+    phones: List[str] = []
+    events: List[str] = ["attendance_checkin", "attendance_checkout"]
+    send_invites: bool = False
+
+
+class WorkspaceGroupUpdateRequest(BaseModel):
+    group_name: Optional[str] = None
+    description: Optional[str] = None
+    invite_link: Optional[str] = None
+    phones: Optional[List[str]] = None
+    events: Optional[List[str]] = None
+    enabled: Optional[bool] = None
+
+
+class WorkspaceGroupShareRequest(BaseModel):
+    phones: Optional[List[str]] = None
+    custom_message: str = ""
+
+
+def _normalize_group_phones(raw_phones: List[str]) -> List[str]:
+    import re
+
+    out: List[str] = []
+    for raw in raw_phones or []:
+        for chunk in re.split(r"[,\s;]+", str(raw or "")):
+            digits = re.sub(r"\D", "", chunk)
+            if len(digits) == 10 and digits[0] in "6789":
+                digits = f"91{digits}"
+            if 10 <= len(digits) <= 15 and digits not in out:
+                out.append(digits)
+    return out
+
+
+def _serialize_workspace_group(entry: Dict[str, Any], workspace_name: str = "") -> Dict[str, Any]:
+    from urllib.parse import quote
+
+    gid = str(entry.get("group_id") or "").strip()
+    is_meta_live = bool(gid and not gid.startswith("local-group-"))
+    gname = str(entry.get("group_name") or "WhatsApp Group").strip()
+    link = str(entry.get("invite_link") or "").strip()
+    events = [str(e).strip().lower() for e in (entry.get("events") or []) if str(e).strip()]
+    if not events:
+        legacy_ev = str(entry.get("event") or "").strip()
+        if legacy_ev == "attendance_checkin_checkout":
+            events = ["attendance_checkin", "attendance_checkout"]
+        elif legacy_ev:
+            events = [legacy_ev]
+    share_text = (
+        f"Join *{gname}*"
+        + (f" ({workspace_name})" if workspace_name else "")
+        + (f" on WhatsApp: {link}" if link else "")
+    )
+    return {
+        "id": str(entry.get("id") or gid or uuid.uuid4().hex[:8]),
+        "group_id": gid,
+        "group_name": gname,
+        "description": str(entry.get("description") or ""),
+        "invite_link": link,
+        "qr_image_url": str(entry.get("qr_image_url") or ""),
+        "link_type": "meta_group" if (is_meta_live and "chat.whatsapp.com" in link) else ("wa_optin" if link else "none"),
+        "whatsapp_share_url": f"https://wa.me/?text={quote(share_text)}" if link else "",
+        "phones": _normalize_group_phones(list(entry.get("phones") or [])),
+        "events": events,
+        "enabled": bool(entry.get("enabled", True)),
+        "is_meta_live": is_meta_live,
+        "meta_note": str(entry.get("meta_note") or ""),
+        "created_at": str(entry.get("created_at") or ""),
+    }
+
+
+def _extract_meta_error_detail(exc: Exception) -> str:
+    import httpx
+
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        try:
+            err = (exc.response.json() or {}).get("error") or {}
+            code = err.get("code")
+            msg = err.get("message") or exc.response.text[:240]
+            if code == 131215 or "131215" in str(msg):
+                return (
+                    "Meta Groups API (#131215): This phone number has not unlocked Meta's Cloud Groups tier yet "
+                    "(requires Official Business Account / Blue Tick or 100K messaging tier). "
+                    "Saved in Member Broadcast Mode — updates will deliver to member numbers automatically, "
+                    "and you can click 'Sync on Meta' once eligible."
+                )
+            return f"Meta Graph API ({code or exc.response.status_code}): {msg}"
+        except Exception:
+            return exc.response.text[:240]
+    return str(exc)[:240]
+
+
+@router.get("/groups")
+async def list_workspace_whatsapp_groups(
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """List workspace WhatsApp groups, invite links, and live Meta Cloud API groups."""
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    ctx = dict(tenant.context or {})
+    saved = list(ctx.get("group_automations") or [])
+    by_gid: Dict[str, Dict[str, Any]] = {}
+    ordered: List[Dict[str, Any]] = []
+    for item in saved:
+        ser = _serialize_workspace_group(item, workspace_name=tenant.name)
+        ordered.append(ser)
+        if ser["group_id"]:
+            by_gid[ser["group_id"]] = ser
+
+    meta_client = MetaWhatsAppClient.from_business(ctx)
+    live_groups_count = 0
+    if meta_client.access_token and meta_client.phone_number_id:
+        try:
+            live = await meta_client.list_groups()
+            live_groups_count = len(live)
+            for lg in live:
+                lg_id = str(lg.get("id") or "").strip()
+                if not lg_id:
+                    continue
+                if lg_id in by_gid:
+                    if lg.get("invite_link") and not by_gid[lg_id]["invite_link"]:
+                        by_gid[lg_id]["invite_link"] = str(lg["invite_link"])
+                else:
+                    ordered.append(
+                        _serialize_workspace_group(
+                            {
+                                "id": lg_id[:12],
+                                "group_id": lg_id,
+                                "group_name": str(lg.get("subject") or "Meta WhatsApp Group"),
+                                "description": str(lg.get("description") or ""),
+                                "invite_link": str(lg.get("invite_link") or ""),
+                                "phones": [],
+                                "events": ["group_broadcast"],
+                                "enabled": True,
+                            },
+                            workspace_name=tenant.name,
+                        )
+                    )
+        except Exception as exc:
+            logger.info("Meta list_groups note: %s", exc)
+
+    return {
+        "groups": ordered,
+        "live_meta_groups_count": live_groups_count,
+        "phone_number_id": meta_client.phone_number_id or "",
+        "whatsapp_phone_number": str(ctx.get("whatsapp_phone_number") or ""),
+        "allowed_auto_events": list(ctx.get("allowed_auto_events") or []),
+    }
+
+
+@router.post("/groups", status_code=status.HTTP_201_CREATED)
+async def create_workspace_whatsapp_group(
+    request: WorkspaceGroupCreateRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Create a WhatsApp group via the workspace's Meta number (with invite link + member fallback)."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    gname = (request.group_name or "").strip()
+    if len(gname) < 2:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Group name must be at least 2 characters.")
+
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    ctx = dict(tenant.context or {})
+    meta_client = MetaWhatsAppClient.from_business(ctx)
+    phones = _normalize_group_phones(request.phones)
+    events = [str(e).strip().lower() for e in (request.events or []) if str(e).strip()] or [
+        "attendance_checkin",
+        "attendance_checkout",
+    ]
+    desc = (request.description or "").strip() or f"Official WhatsApp group for {tenant.name}"
+
+    rule_id = uuid.uuid4().hex[:8]
+    group_id = ""
+    invite_link = (request.invite_link or "").strip()
+    qr_image_url = ""
+    meta_note = ""
+    if meta_client.access_token and meta_client.phone_number_id:
+        try:
+            created = await meta_client.create_group(
+                subject=gname,
+                description=desc,
+                join_approval_mode=request.join_approval_mode or "auto_approve",
+            )
+            group_id = str(created.get("id") or (created.get("data") or {}).get("id") or "").strip()
+            meta_link = str(created.get("invite_link") or (created.get("data") or {}).get("invite_link") or "").strip()
+            if group_id and not meta_link:
+                try:
+                    meta_link = await meta_client.get_group_invite_link(group_id)
+                except Exception:
+                    meta_link = ""
+            if meta_link:
+                invite_link = meta_link
+        except Exception as exc:
+            meta_note = _extract_meta_error_detail(exc)
+            group_id = f"local-group-{rule_id}"
+            if not invite_link:
+                try:
+                    is_att = any("attendance" in e for e in events)
+                    join_cmd = (
+                        f"JOIN ATTENDANCE ({rule_id})"
+                        if is_att
+                        else f"JOIN GROUP {rule_id} - {gname[:60]}"
+                    )
+                    qrdl = await meta_client.create_qr_deep_link(join_cmd)
+                    invite_link = str(qrdl.get("deep_link_url") or "").strip()
+                    qr_image_url = str(qrdl.get("qr_image_url") or "").strip()
+                except Exception as qr_exc:
+                    logger.info("Meta QR deep link fallback: %s", qr_exc)
+    else:
+        meta_note = "Meta WhatsApp token/phone_number_id not configured; saved in local group mode."
+        group_id = f"local-group-{rule_id}"
+
+    if not invite_link:
+        import re as _re
+        from urllib.parse import quote as _quote
+
+        wa_digits = _re.sub(r"\D", "", str(ctx.get("whatsapp_phone_number") or ""))
+        if wa_digits:
+            join_txt = f"JOIN GROUP {rule_id} - {gname[:60]}"
+            invite_link = f"https://wa.me/{wa_digits}?text={_quote(join_txt)}"
+
+    entry: Dict[str, Any] = {
+        "id": rule_id,
+        "group_id": group_id,
+        "group_name": gname[:128],
+        "description": desc[:512],
+        "invite_link": invite_link,
+        "qr_image_url": qr_image_url,
+        "phones": phones,
+        "events": events,
+        "event": "attendance_checkin_checkout"
+        if {"attendance_checkin", "attendance_checkout"}.issubset(set(events))
+        else (events[0] if events else "custom"),
+        "enabled": True,
+        "meta_note": meta_note,
+        "created_at": datetime.utcnow().isoformat(),
+    }
+
+    saved = list(ctx.get("group_automations") or [])
+    saved.insert(0, entry)
+    ctx["group_automations"] = saved
+    tenant.context = ctx
+    flag_modified(tenant, "context")
+    await db.commit()
+    await db.refresh(tenant)
+
+    invites_sent: List[Dict[str, Any]] = []
+    if request.send_invites and invite_link and phones and meta_client.access_token and meta_client.phone_number_id:
+        for ph in phones:
+            try:
+                await meta_client.send_text_message(
+                    to=ph,
+                    text=f"Hi! Join *{gname}* ({tenant.name}) on WhatsApp: {invite_link}",
+                )
+                invites_sent.append({"phone": ph, "sent": True})
+            except Exception as exc:
+                invites_sent.append({"phone": ph, "sent": False, "error": _extract_meta_error_detail(exc)})
+
+    serialized = _serialize_workspace_group(entry, workspace_name=tenant.name)
+    return {
+        "group": serialized,
+        "invites_sent": invites_sent,
+        "meta_note": meta_note,
+    }
+
+
+@router.put("/groups/{rule_id}")
+async def update_workspace_whatsapp_group(
+    rule_id: str,
+    request: WorkspaceGroupUpdateRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Update a workspace WhatsApp group's name, invite link, member phones, or event tags."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    ctx = dict(tenant.context or {})
+    saved = list(ctx.get("group_automations") or [])
+    target_item: Optional[Dict[str, Any]] = None
+    for item in saved:
+        if str(item.get("id")) == rule_id or str(item.get("group_id")) == rule_id:
+            target_item = item
+            break
+    if target_item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
+    if request.group_name is not None and request.group_name.strip():
+        target_item["group_name"] = request.group_name.strip()[:128]
+    if request.description is not None:
+        target_item["description"] = request.description.strip()[:512]
+    if request.invite_link is not None:
+        target_item["invite_link"] = request.invite_link.strip()
+    if request.phones is not None:
+        target_item["phones"] = _normalize_group_phones(request.phones)
+    if request.events is not None:
+        evs = [str(e).strip().lower() for e in request.events if str(e).strip()]
+        target_item["events"] = evs
+        target_item["event"] = (
+            "attendance_checkin_checkout"
+            if {"attendance_checkin", "attendance_checkout"}.issubset(set(evs))
+            else (evs[0] if evs else "custom")
+        )
+    if request.enabled is not None:
+        target_item["enabled"] = bool(request.enabled)
+
+    ctx["group_automations"] = saved
+    tenant.context = ctx
+    flag_modified(tenant, "context")
+    await db.commit()
+    return {"group": _serialize_workspace_group(target_item, workspace_name=tenant.name)}
+
+
+@router.post("/groups/{rule_id}/sync-meta")
+async def sync_workspace_group_with_meta(
+    rule_id: str,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Create the group on Meta Cloud API (if local) or refresh its official chat.whatsapp.com invite link."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    ctx = dict(tenant.context or {})
+    saved = list(ctx.get("group_automations") or [])
+    target_item: Optional[Dict[str, Any]] = None
+    for item in saved:
+        if str(item.get("id")) == rule_id or str(item.get("group_id")) == rule_id:
+            target_item = item
+            break
+    if target_item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
+    meta_client = MetaWhatsAppClient.from_business(ctx)
+    gid = str(target_item.get("group_id") or "").strip()
+    synced = False
+    meta_note = ""
+    try:
+        if not gid or gid.startswith("local-group-"):
+            created = await meta_client.create_group(
+                subject=str(target_item.get("group_name") or "WhatsApp Group"),
+                description=str(target_item.get("description") or f"Official WhatsApp group for {tenant.name}"),
+            )
+            new_gid = str(created.get("id") or (created.get("data") or {}).get("id") or "").strip()
+            link = str(created.get("invite_link") or (created.get("data") or {}).get("invite_link") or "").strip()
+            if new_gid:
+                target_item["group_id"] = new_gid
+                if not link:
+                    link = await meta_client.get_group_invite_link(new_gid)
+                if link:
+                    target_item["invite_link"] = link
+                target_item["meta_note"] = ""
+                synced = True
+        else:
+            link = await meta_client.get_group_invite_link(gid)
+            if link:
+                target_item["invite_link"] = link
+            target_item["meta_note"] = ""
+            synced = True
+    except Exception as exc:
+        meta_note = _extract_meta_error_detail(exc)
+        target_item["meta_note"] = meta_note
+
+    ctx["group_automations"] = saved
+    tenant.context = ctx
+    flag_modified(tenant, "context")
+    await db.commit()
+    return {
+        "synced": synced,
+        "meta_note": meta_note,
+        "group": _serialize_workspace_group(target_item, workspace_name=tenant.name),
+    }
+
+
+@router.post("/groups/{rule_id}/share-link")
+async def share_workspace_group_invite_link(
+    rule_id: str,
+    request: WorkspaceGroupShareRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Send a group's invite link via the workspace's WhatsApp number to member phones."""
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    ctx = dict(tenant.context or {})
+    saved = list(ctx.get("group_automations") or [])
+    target_item = next(
+        (i for i in saved if str(i.get("id")) == rule_id or str(i.get("group_id")) == rule_id),
+        None,
+    )
+    if target_item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
+    ser = _serialize_workspace_group(target_item, workspace_name=tenant.name)
+    if not ser["invite_link"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This group does not have an invite link yet. Sync with Meta or paste an invite link first.",
+        )
+
+    recipients = _normalize_group_phones(request.phones) if request.phones is not None else ser["phones"]
+    if not recipients:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Add at least one recipient phone number to send the invite link.",
+        )
+
+    msg = (request.custom_message or "").strip() or (
+        f"Hi! Join *{ser['group_name']}* ({tenant.name}) on WhatsApp:\n{ser['invite_link']}"
+    )
+    meta_client = MetaWhatsAppClient.from_business(ctx)
+    results: List[Dict[str, Any]] = []
+    for ph in recipients:
+        try:
+            await meta_client.send_text_message(to=ph, text=msg)
+            results.append({"phone": ph, "sent": True})
+        except Exception as exc:
+            results.append({"phone": ph, "sent": False, "error": _extract_meta_error_detail(exc)})
+
+    return {
+        "group": ser,
+        "whatsapp_share_url": ser["whatsapp_share_url"],
+        "sent_count": sum(1 for r in results if r["sent"]),
+        "results": results,
+    }
+
+
+@router.delete("/groups/{rule_id}", status_code=status.HTTP_200_OK)
+async def delete_workspace_whatsapp_group(
+    rule_id: str,
+    delete_on_meta: bool = False,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Remove a WhatsApp group rule from the workspace (and optionally delete on Meta)."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    ctx = dict(tenant.context or {})
+    saved = list(ctx.get("group_automations") or [])
+    removed = None
+    remaining = []
+    for item in saved:
+        if removed is None and (str(item.get("id")) == rule_id or str(item.get("group_id")) == rule_id):
+            removed = item
+        else:
+            remaining.append(item)
+    if removed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
+    meta_deleted = False
+    gid = str(removed.get("group_id") or "").strip()
+    if delete_on_meta and gid and not gid.startswith("local-group-"):
+        try:
+            await MetaWhatsAppClient.from_business(ctx).delete_group(gid)
+            meta_deleted = True
+        except Exception as exc:
+            logger.warning("Meta delete_group skipped for %s: %s", gid, exc)
+
+    ctx["group_automations"] = remaining
+    tenant.context = ctx
+    flag_modified(tenant, "context")
+    await db.commit()
+    return {"deleted": True, "id": rule_id, "meta_deleted": meta_deleted}
+

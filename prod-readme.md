@@ -1,6 +1,6 @@
 # IntraFlow Production Runbook (`intraflow.in`)
 
-Last updated: 2026-12-02
+Last updated: 2026-12-11
 
 ---
 
@@ -30,7 +30,13 @@ Last updated: 2026-12-02
 - **URL**: https://intraflow.in/login
 - **Email**: `admin@manishtraders.com`
 - **Password**: `ManishTraders#123`
-- **WhatsApp Phone Number ID**: `1507186875804050` (`+91 91836 35300`, WABA ID: `1494785562549420`)
+- **WhatsApp Number**: `+91 91836 35300` (Verified Name: `Manish Traderss`, Mode: `LIVE`, Status: `CONNECTED`, Messaging: `AVAILABLE`)
+- **WhatsApp Phone Number ID**: `1507186875804050`
+- **WABA ID (`asset_id`)**: `1494785562549420` (`Manish Traders`, Currency: `INR`, Prepaid Balance Active)
+- **Meta Business Portfolio ID (`business_id`)**: `1107340255573609` (Partner System User Business ID: `597024933500161`, App: `ITS-AIO` `537521055895295`)
+- **WhatsApp Manager**: https://business.facebook.com/latest/whatsapp_manager/phone_numbers?business_id=1107340255573609&asset_id=1494785562549420
+- **Official WhatsApp QR / Deep Link**: https://wa.me/message/JQZR5Q5OPHC5O1
+- **Registered WABA Utility Templates**: `manish_traders_contact_card`, `manish_traders_attendance_update`, `manish_traders_credit_invoice`, `manish_traders_payment_reminder`
 - **Connected Client MCP**: `https://inventory-mcp.intraflow.in/mcp` (`tenant_id: inventory-manager`)
 
 ### Workspace: **Intra Techno Solutions** (`/login`)

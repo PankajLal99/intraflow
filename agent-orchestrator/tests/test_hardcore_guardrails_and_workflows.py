@@ -708,3 +708,256 @@ async def test_outbound_only_autoreply_disabled_and_allowed_auto_events_policy()
             )
             assert blk_disp.status_code == 200
             assert blk_disp.json()["status"] == "blocked_by_policy"
+
+
+@pytest.mark.asyncio
+async def test_meta_template_examples_buttons_and_manish_business_urls(monkeypatch):
+    """create_template attaches Meta v23.0 example.body_text + buttons, and settings inspect returns Manish Traders URLs."""
+    import httpx
+    from types import SimpleNamespace
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+    from src.api.settings_routes import _inspect_meta_token_payload
+
+    captured = {}
+
+    class DummyResp:
+        status_code = 200
+        content = b'{"id":"tpl-1","status":"PENDING"}'
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"id": "tpl-1", "status": "PENDING"}
+
+    async def fake_post(self, url, json=None, headers=None, **kwargs):
+        captured["url"] = url
+        captured["payload"] = json
+        return DummyResp()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    mc = MetaWhatsAppClient(
+        access_token="EAA_test_token",
+        phone_number_id="1507186875804050",
+        waba_id="1494785562549420",
+    )
+    await mc.create_template(
+        name="manish_traders_contact_card",
+        header_text="Manish Traders - Shop & Contact",
+        body_text="Shop details: {{1}} for {{2}}.",
+        footer_text="Bhopal",
+        buttons=[{"type": "PHONE_NUMBER", "text": "Call Me", "phone_number": "+918305486161"}],
+    )
+    comps = {c["type"]: c for c in captured["payload"]["components"]}
+    assert comps["BODY"]["example"] == {"body_text": [["Sample 1", "Sample 2"]]}
+    assert comps["BUTTONS"]["buttons"][0]["phone_number"] == "+918305486161"
+
+    fake_tenant = SimpleNamespace(
+        context={
+            "meta_phone_number_id": "1507186875804050",
+            "meta_waba_id": "1494785562549420",
+        }
+    )
+    monkeypatch.setattr("src.config.settings.settings.META_WHATSAPP_TOKEN", "")
+    inspected = await _inspect_meta_token_payload(fake_tenant)
+    assert inspected["business_id"] == "1107340255573609"
+    assert inspected["partner_business_id"] == "597024933500161"
+    assert (
+        inspected["whatsapp_manager_url"]
+        == "https://business.facebook.com/latest/whatsapp_manager/phone_numbers?business_id=1107340255573609&asset_id=1494785562549420"
+    )
+
+
+@pytest.mark.asyncio
+async def test_workspace_groups_create_share_link_and_dispatch_updates(monkeypatch):
+    """Users can create groups, view/share invite links, and dispatch updates into Meta groups or member phones."""
+    from uuid import uuid4
+    from httpx import AsyncClient
+    from src.main import app
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    sent_payloads = []
+
+    async def fake_create_group(self, subject, description="", join_approval_mode="auto_approve", phone_number_id=None):
+        return {
+            "id": "120363999888777666@g.us",
+            "invite_link": "https://chat.whatsapp.com/MetaOfficialInvite123",
+        }
+
+    async def fake_list_groups(self, phone_number_id=None, limit=25):
+        return []
+
+    async def fake_send_text(self, to, text, phone_number_id=None, recipient_type="individual"):
+        sent_payloads.append({"to": to, "text": text, "recipient_type": recipient_type})
+        return {"messages": [{"id": "wamid.grp1"}]}
+
+    monkeypatch.setattr(MetaWhatsAppClient, "create_group", fake_create_group)
+    monkeypatch.setattr(MetaWhatsAppClient, "list_groups", fake_list_groups)
+    monkeypatch.setattr(MetaWhatsAppClient, "send_text_message", fake_send_text)
+    monkeypatch.setattr("src.config.settings.settings.META_WHATSAPP_TOKEN", "EAA_live_tok")
+    monkeypatch.setattr("src.config.settings.settings.META_WHATSAPP_PHONE_NUMBER_ID", "1507186875804050")
+
+    async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
+        signup = await client.post(
+            "/api/v1/auth/signup",
+            json={
+                "email": f"grp_{uuid4().hex[:8]}@example.com",
+                "password": "StrongPassword123!",
+                "tenant_name": "Manish Traders Groups",
+                "plan": "professional",
+            },
+        )
+        assert signup.status_code in (200, 201)
+        headers = {"Authorization": f"Bearer {signup.json()['access_token']}"}
+
+        # 1. Create group -> gets official Meta group_id & chat.whatsapp.com invite link
+        created = await client.post(
+            "/api/v1/whatsapp/groups",
+            headers=headers,
+            json={
+                "group_name": "Staff Attendance",
+                "description": "Daily check-in & check-out",
+                "phones": ["8305486161", "9009747829"],
+                "events": ["attendance_checkin", "attendance_checkout"],
+            },
+        )
+        assert created.status_code == 201
+        grp = created.json()["group"]
+        assert grp["is_meta_live"] is True
+        assert grp["group_id"] == "120363999888777666@g.us"
+        assert grp["invite_link"] == "https://chat.whatsapp.com/MetaOfficialInvite123"
+        assert "wa.me/?text=" in grp["whatsapp_share_url"]
+        assert grp["phones"] == ["918305486161", "919009747829"]
+
+        # 2. List groups returns invite link & share URL
+        listed = await client.get("/api/v1/whatsapp/groups", headers=headers)
+        assert listed.status_code == 200
+        assert len(listed.json()["groups"]) == 1
+
+        # 3. Share invite link via bot to member numbers
+        shared = await client.post(f"/api/v1/whatsapp/groups/{grp['id']}/share-link", headers=headers, json={})
+        assert shared.status_code == 200
+        assert shared.json()["sent_count"] == 2
+
+        # 4. Dispatch attendance check-in directly into the Meta group created by this number
+        sent_payloads.clear()
+        disp = await client.post(
+            "/api/v1/whatsapp/groups/dispatch",
+            headers=headers,
+            json={
+                "event_type": "attendance_checkin",
+                "group_name": "Staff Attendance",
+                "group_jid": grp["group_id"],
+                "message": "Checked In at 10:00 AM IST",
+                "dry_run": False,
+            },
+        )
+        assert disp.status_code == 200
+        assert disp.json()["status"] == "sent"
+        assert len(sent_payloads) == 1
+        assert sent_payloads[0]["to"] == "120363999888777666@g.us"
+        assert sent_payloads[0]["recipient_type"] == "group"
+
+        # 5. Delete group
+        deleted = await client.delete(f"/api/v1/whatsapp/groups/{grp['id']}", headers=headers)
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] is True
+
+
+@pytest.mark.asyncio
+async def test_group_join_link_optin_when_meta_131215_and_autoreply_disabled(monkeypatch):
+    """When Meta returns #131215, group gets a wa.me/message/... join link; tapping JOIN ATTENDANCE enrolls the sender."""
+    from uuid import uuid4
+    from httpx import AsyncClient
+    from src.main import app
+    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+    sent_payloads = []
+
+    async def fake_create_group_131215(self, subject, description="", join_approval_mode="auto_approve", phone_number_id=None):
+        raise RuntimeError("(#131215) This phone number is not eligible to access Groups APIs")
+
+    async def fake_create_qrdl(self, prefilled_message, phone_number_id=None):
+        return {
+            "code": "ATTJOIN1",
+            "deep_link_url": "https://wa.me/message/ATTJOIN1",
+            "qr_image_url": "https://example.com/att-qr.png",
+        }
+
+    async def fake_list_groups(self, phone_number_id=None, limit=25):
+        return []
+
+    async def fake_send_text(self, to, text, phone_number_id=None, recipient_type="individual"):
+        sent_payloads.append({"to": to, "text": text, "recipient_type": recipient_type})
+        return {"messages": [{"id": "wamid.optin"}]}
+
+    monkeypatch.setattr(MetaWhatsAppClient, "create_group", fake_create_group_131215)
+    monkeypatch.setattr(MetaWhatsAppClient, "create_qr_deep_link", fake_create_qrdl)
+    monkeypatch.setattr(MetaWhatsAppClient, "list_groups", fake_list_groups)
+    monkeypatch.setattr(MetaWhatsAppClient, "send_text_message", fake_send_text)
+    monkeypatch.setattr("src.config.settings.settings.META_WHATSAPP_TOKEN", "EAA_live_tok")
+    monkeypatch.setattr("src.config.settings.settings.META_WHATSAPP_PHONE_NUMBER_ID", "1507186875804050")
+
+    async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
+        signup = await client.post(
+            "/api/v1/auth/signup",
+            json={
+                "email": f"att_{uuid4().hex[:8]}@example.com",
+                "password": "StrongPassword123!",
+                "tenant_name": "Manish Traders Attendance",
+                "plan": "professional",
+            },
+        )
+        headers = {"Authorization": f"Bearer {signup.json()['access_token']}"}
+
+        # Pause general AI auto-reply (just like Manish Traders prod)
+        await client.put(
+            "/api/v1/settings/",
+            headers=headers,
+            json={"auto_reply_enabled": False, "allowed_auto_events": ["attendance_checkin", "attendance_checkout"]},
+        )
+
+        # Create Attendance group -> falls back to Meta QR join link
+        created = await client.post(
+            "/api/v1/whatsapp/groups",
+            headers=headers,
+            json={
+                "group_name": "Manish Traders — Staff Attendance",
+                "phones": [],
+                "events": ["attendance_checkin", "attendance_checkout"],
+            },
+        )
+        assert created.status_code == 201
+        grp = created.json()["group"]
+        assert grp["is_meta_live"] is False
+        assert grp["invite_link"] == "https://wa.me/message/ATTJOIN1"
+
+        # User clicks the join link & sends JOIN ATTENDANCE (<id>) -> auto-enrolled even with auto_reply_enabled=False
+        join_sim = await client.post(
+            "/api/v1/whatsapp/simulate",
+            headers=headers,
+            json={"from_number": "919876543210", "message": f"JOIN ATTENDANCE ({grp['id']})"},
+        )
+        assert join_sim.status_code == 200
+        assert join_sim.json()["status"] == "group_joined"
+
+        # Verify member was enrolled and receives live attendance_checkin broadcast
+        sent_payloads.clear()
+        disp = await client.post(
+            "/api/v1/whatsapp/groups/dispatch",
+            headers=headers,
+            json={
+                "event_type": "attendance_checkin",
+                "group_name": "Manish Traders — Staff Attendance",
+                "group_jid": grp["group_id"],
+                "message": "Rahul Checked In at 10:02 AM IST",
+                "dry_run": False,
+            },
+        )
+        assert disp.status_code == 200
+        assert disp.json()["status"] == "sent"
+        assert [p["to"] for p in sent_payloads] == ["919876543210"]
+
+
+

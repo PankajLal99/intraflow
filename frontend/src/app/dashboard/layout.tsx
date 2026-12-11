@@ -6,7 +6,7 @@ import Link from 'next/link'
 import axios from 'axios'
 import { 
   MessageCircle, Home, Workflow, BarChart3, Settings, 
-  Users, MessageSquare, LogOut, Menu, X, Bot, FileText, Sparkles
+  Users, MessageSquare, LogOut, Menu, X, Bot, FileText, Sparkles, Share2
 } from 'lucide-react'
 import { planLabel } from '@/lib/workspace'
 
@@ -97,6 +97,7 @@ export default function DashboardLayout({
     { name: 'Dashboard', href: '/dashboard', icon: Home },
     { name: 'AI Chat', href: '/dashboard/ai', icon: Sparkles },
     { name: 'Workflows', href: '/dashboard/workflows', icon: Workflow },
+    { name: 'Groups', href: '/dashboard/groups', icon: Share2 },
     { name: 'Templates', href: '/dashboard/templates', icon: FileText },
     { name: 'Agents', href: '/dashboard/agents', icon: Bot },
     { name: 'Conversations', href: '/dashboard/conversations', icon: MessageSquare },

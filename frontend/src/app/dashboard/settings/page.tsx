@@ -88,12 +88,20 @@ interface MetaTokenStatus {
   phone_number_id: string
   waba_id: string
   business_id: string
+  partner_business_id?: string
   phone_info?: {
     display_phone_number?: string
     verified_name?: string
+    name_status?: string
     code_verification_status?: string
     quality_rating?: string
+    status?: string
+    account_mode?: string
+    health_status?: {
+      can_send_message?: string
+    }
   } | null
+  whatsapp_manager_url?: string
   system_users_url: string
 }
 
@@ -420,8 +428,32 @@ export default function SettingsPage() {
                 <p className="mt-0.5 text-xs text-slate-500">
                   Phone ID <code className="rounded bg-slate-100 px-1 py-0.5">{metaStatus?.phone_number_id || '1507186875804050'}</code> · WABA{' '}
                   <code className="rounded bg-slate-100 px-1 py-0.5">{metaStatus?.waba_id || '1494785562549420'}</code>
+                  {metaStatus?.business_id && (
+                    <> · Business <code className="rounded bg-slate-100 px-1 py-0.5">{metaStatus.business_id}</code></>
+                  )}
                   {metaStatus?.phone_info?.display_phone_number && (
-                    <> · <span className="font-medium text-slate-700">{metaStatus.phone_info.display_phone_number} ({metaStatus.phone_info.verified_name})</span></>
+                    <>
+                      {' '}· <span className="font-medium text-slate-700">{metaStatus.phone_info.display_phone_number} ({metaStatus.phone_info.verified_name})</span>
+                      {metaStatus.phone_info.account_mode && (
+                        <> · <span className="font-semibold text-emerald-700">{metaStatus.phone_info.account_mode}</span></>
+                      )}
+                      {metaStatus.phone_info.health_status?.can_send_message && (
+                        <> · <span className="text-emerald-700">Messaging {metaStatus.phone_info.health_status.can_send_message}</span></>
+                      )}
+                    </>
+                  )}
+                  {metaStatus?.whatsapp_manager_url && (
+                    <>
+                      {' '}·{' '}
+                      <a
+                        href={metaStatus.whatsapp_manager_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 font-medium text-emerald-700 hover:underline"
+                      >
+                        WhatsApp Manager <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </>
                   )}
                 </p>
               </div>

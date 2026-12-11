@@ -243,6 +243,7 @@ class MetaTokenSetupRequest(BaseModel):
     app_secret: Optional[str] = None
     phone_number_id: Optional[str] = None
     waba_id: Optional[str] = None
+    business_id: Optional[str] = None
     sync_env: bool = True
 
 
@@ -254,7 +255,9 @@ async def _inspect_meta_token_payload(tenant: Tenant) -> dict:
     tok = str(ctx.get("meta_access_token") or settings.META_WHATSAPP_TOKEN or "").strip()
     pnid = str(ctx.get("meta_phone_number_id") or settings.META_WHATSAPP_PHONE_NUMBER_ID or "").strip()
     waba_id = str(ctx.get("meta_waba_id") or settings.META_WABA_ID or "").strip()
-    biz_id = str(ctx.get("meta_business_id") or "597024933500161")
+    default_biz_id = "1107340255573609" if waba_id == "1494785562549420" else "597024933500161"
+    biz_id = str(ctx.get("meta_business_id") or default_biz_id)
+    partner_biz_id = str(ctx.get("meta_partner_business_id") or "597024933500161")
     api_ver = settings.META_WHATSAPP_API_VERSION or "v23.0"
     masked = f"{tok[:10]}...{tok[-6:]}" if len(tok) > 20 else ("configured" if tok else "")
 
@@ -272,8 +275,14 @@ async def _inspect_meta_token_payload(tenant: Tenant) -> dict:
         "phone_number_id": pnid,
         "waba_id": waba_id,
         "business_id": biz_id,
+        "partner_business_id": partner_biz_id,
         "phone_info": None,
-        "system_users_url": f"https://business.facebook.com/latest/settings/system_users?business_id={biz_id}",
+        "whatsapp_manager_url": (
+            f"https://business.facebook.com/latest/whatsapp_manager/phone_numbers?business_id={biz_id}&asset_id={waba_id}"
+            if waba_id
+            else f"https://business.facebook.com/latest/whatsapp_manager/phone_numbers?business_id={biz_id}"
+        ),
+        "system_users_url": f"https://business.facebook.com/latest/settings/system_users?business_id={partner_biz_id}",
     }
     if not tok:
         return result
@@ -329,7 +338,13 @@ async def _inspect_meta_token_payload(tenant: Tenant) -> dict:
             if result["is_valid"] and pnid:
                 p_resp = await client.get(
                     f"https://graph.facebook.com/{api_ver}/{pnid}",
-                    params={"fields": "id,display_phone_number,verified_name,code_verification_status,quality_rating"},
+                    params={
+                        "fields": (
+                            "id,display_phone_number,verified_name,name_status,"
+                            "code_verification_status,quality_rating,status,account_mode,"
+                            "platform_type,webhook_configuration,health_status"
+                        )
+                    },
                     headers={"Authorization": f"Bearer {tok}"},
                 )
                 if p_resp.status_code < 400:
@@ -408,6 +423,8 @@ async def save_meta_whatsapp_token(
         ctx["meta_phone_number_id"] = request.phone_number_id.strip()
     if request.waba_id and request.waba_id.strip():
         ctx["meta_waba_id"] = request.waba_id.strip()
+    if request.business_id and request.business_id.strip():
+        ctx["meta_business_id"] = request.business_id.strip()
     tenant.context = ctx
     flag_modified(tenant, "context")
     await db.commit()
@@ -422,8 +439,17 @@ async def save_meta_whatsapp_token(
         if tenant.slug == "manish-traders":
             env_file = Path(__file__).resolve().parents[2] / ".env"
             if env_file.exists():
-                lines = [ln for ln in env_file.read_text().splitlines() if not ln.startswith("META_WHATSAPP_TOKEN=")]
-                lines.append(f"META_WHATSAPP_TOKEN={final_token}")
+                updates = {"META_WHATSAPP_TOKEN": final_token}
+                if request.phone_number_id and request.phone_number_id.strip():
+                    updates["META_WHATSAPP_PHONE_NUMBER_ID"] = request.phone_number_id.strip()
+                if request.waba_id and request.waba_id.strip():
+                    updates["META_WABA_ID"] = request.waba_id.strip()
+                lines = [
+                    ln for ln in env_file.read_text().splitlines()
+                    if not any(ln.startswith(f"{k}=") for k in updates)
+                ]
+                for k, v in updates.items():
+                    lines.append(f"{k}={v}")
                 env_file.write_text("\n".join(lines) + "\n")
 
     status_payload = await _inspect_meta_token_payload(tenant)

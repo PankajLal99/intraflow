@@ -292,12 +292,13 @@ def _analyze_command_conflicts(
 
     # 3. Check Meta WhatsApp credentials / configuration problems
     if intent in {"create_group_and_automate", "send_attendance_event", "list_groups", "whatsapp_operation"}:
-        if not settings.META_WHATSAPP_TOKEN:
+        tok = str(ctx.get("meta_access_token") or settings.META_WHATSAPP_TOKEN or "").strip()
+        if not tok:
             conflicts.append({
                 "severity": "error",
                 "source": "credentials",
                 "title": "Missing META_WHATSAPP_TOKEN",
-                "detail": "META_WHATSAPP_TOKEN is not configured in agent-orchestrator/.env; live Meta Graph API calls will fail.",
+                "detail": "META_WHATSAPP_TOKEN is not configured on this workspace or in agent-orchestrator/.env; live Meta Graph API calls will fail.",
             })
         pnid = str(ctx.get("meta_phone_number_id") or settings.META_WHATSAPP_PHONE_NUMBER_ID or "").strip()
         if not pnid:
@@ -308,12 +309,13 @@ def _analyze_command_conflicts(
                 "detail": "No phone_number_id is configured on this workspace or in .env.",
             })
         op_path = str((planned_op or {}).get("path") or "")
-        if any(k in op_path for k in ("{WABA-ID}", "{waba_id}", "message_templates", "/flows")) and not settings.META_WABA_ID:
+        waba_id = str(ctx.get("meta_waba_id") or settings.META_WABA_ID or "").strip()
+        if any(k in op_path for k in ("{WABA-ID}", "{waba_id}", "message_templates", "/flows")) and not waba_id:
             conflicts.append({
                 "severity": "error",
                 "source": "credentials",
                 "title": "Missing META_WABA_ID",
-                "detail": "This WABA-level WhatsApp operation requires META_WABA_ID in agent-orchestrator/.env.",
+                "detail": "This WABA-level WhatsApp operation requires meta_waba_id on this workspace or META_WABA_ID in agent-orchestrator/.env.",
             })
         if (planned_op or {}).get("method") in {"DELETE", "POST", "PUT", "PATCH"} and intent == "whatsapp_operation":
             conflicts.append({

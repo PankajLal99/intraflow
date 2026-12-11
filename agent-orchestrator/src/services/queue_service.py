@@ -464,6 +464,126 @@ async def execute_inbound_message(
             elif recent_messages:
                 prev_session_state = {"recent_messages": recent_messages}
 
+    # Explicit WhatsApp Group Opt-In / Opt-Out via Join Link (works even when general AI auto-reply is paused)
+    import re as _join_re
+
+    join_match = _join_re.match(
+        r"^\s*(join|leave)\s+(?:(attendance)(?:\s*\(([a-zA-Z0-9_\-]+)\))?|group\s+([a-zA-Z0-9_\-]+))",
+        body or "",
+        flags=_join_re.I,
+    )
+    if join_match and tenant is not None:
+        action_verb = join_match.group(1).lower()
+        is_att_kw = bool(join_match.group(2))
+        explicit_id = (join_match.group(3) or join_match.group(4) or "").strip().lower()
+        sender_digits = _join_re.sub(r"\D", "", from_number.split("@")[0])
+        if len(sender_digits) == 10 and sender_digits[0] in "6789":
+            sender_digits = f"91{sender_digits}"
+
+        matched_rule = None
+        async with async_session_maker() as session:
+            from sqlalchemy.orm.attributes import flag_modified
+
+            t_row = await session.get(Tenant, tenant.id)
+            t_ctx = dict((t_row.context if t_row else None) or {})
+            automations = list(t_ctx.get("group_automations") or [])
+            for rule in automations:
+                rid = str(rule.get("id") or "").strip().lower()
+                rgid = str(rule.get("group_id") or "").strip().lower()
+                evs = [str(x).lower() for x in (rule.get("events") or [rule.get("event") or ""])]
+                if explicit_id and explicit_id in {rid, rgid}:
+                    matched_rule = rule
+                    break
+                if is_att_kw and any("attendance" in ev for ev in evs):
+                    matched_rule = rule
+                    break
+
+            if matched_rule is None and is_att_kw:
+                new_id = "att-" + str(tenant.id)[:4]
+                matched_rule = {
+                    "id": new_id,
+                    "group_id": f"local-group-{new_id}",
+                    "group_name": f"{t_row.name if t_row else 'Workspace'} — Staff Attendance",
+                    "description": "Automated Staff Attendance Check-In & Check-Out",
+                    "invite_link": "",
+                    "phones": [],
+                    "events": ["attendance_checkin", "attendance_checkout"],
+                    "event": "attendance_checkin_checkout",
+                    "enabled": True,
+                }
+                automations.insert(0, matched_rule)
+
+            if matched_rule is not None and 10 <= len(sender_digits) <= 15:
+                existing_phones = [
+                    _join_re.sub(r"\D", "", str(p))
+                    for p in (matched_rule.get("phones") or [])
+                    if str(p).strip()
+                ]
+                if action_verb == "join":
+                    if sender_digits not in existing_phones:
+                        existing_phones.append(sender_digits)
+                    matched_rule["phones"] = existing_phones
+                    confirm_reply = (
+                        f"✅ Joined *{matched_rule.get('group_name', 'Attendance Group')}*!\n"
+                        f"Your WhatsApp (+{sender_digits}) will now receive live updates here.\n"
+                        f"Reply *LEAVE GROUP {matched_rule.get('id')}* anytime to stop."
+                    )
+                else:
+                    matched_rule["phones"] = [p for p in existing_phones if p != sender_digits]
+                    confirm_reply = (
+                        f"👋 Removed +{sender_digits} from *{matched_rule.get('group_name', 'Attendance Group')}*."
+                    )
+
+                t_ctx["group_automations"] = automations
+                if t_row is not None:
+                    t_row.context = t_ctx
+                    flag_modified(t_row, "context")
+
+                openwa_sent = False
+                if not skip_openwa and message_data.get("provider") == "meta":
+                    try:
+                        from src.services.meta_whatsapp_client import MetaWhatsAppClient
+
+                        await MetaWhatsAppClient.from_business(t_ctx).send_text_message(
+                            to=from_number,
+                            text=confirm_reply,
+                            phone_number_id=message_data.get("phone_number_id") or None,
+                        )
+                        openwa_sent = True
+                    except Exception as send_exc:
+                        logger.warning("Group join confirmation send failed: %s", send_exc)
+
+                conv_id, exec_id = await _persist_whatsapp_turn(
+                    session=session,
+                    tenant_id=tenant.id,
+                    session_id=session_id,
+                    from_number=from_number,
+                    message_id=message_id,
+                    inbound_body=body,
+                    outbound_body=confirm_reply,
+                    workflow_id=None,
+                    workflow_name=f"Group {action_verb.title()} ({matched_rule.get('group_name', 'Group')})",
+                    blocked=False,
+                    trace=[],
+                    execution_status="completed",
+                    outbound_messages=[confirm_reply],
+                    from_name=from_name,
+                    reason=f"group_{action_verb}",
+                    flagged=False,
+                )
+                return {
+                    "status": f"group_{action_verb}ed",
+                    "blocked": False,
+                    "reason": f"group_{action_verb}",
+                    "reply": confirm_reply,
+                    "replies": [confirm_reply],
+                    "group_id": matched_rule.get("id"),
+                    "group_name": matched_rule.get("group_name"),
+                    "conversation_id": conv_id,
+                    "execution_id": exec_id,
+                    "openwa_sent": openwa_sent,
+                }
+
     if business.get("auto_reply_enabled", True) is False:
         conversation_id = None
         execution_id = None

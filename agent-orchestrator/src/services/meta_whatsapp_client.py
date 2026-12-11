@@ -135,20 +135,39 @@ class MetaWhatsAppClient:
         language: str = "en_US",
         header_text: str = "",
         footer_text: str = "",
+        buttons: Optional[list[Dict[str, Any]]] = None,
+        example_params: Optional[list[str]] = None,
         waba_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Submit a new WhatsApp message template to Meta WABA."""
+        import re
+
         token = self.access_token
         account_id = waba_id or self.waba_id or settings.META_WABA_ID
         if not token or not account_id:
             raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WABA_ID in agent-orchestrator/.env.")
 
+        clean_body = body_text.strip()
+        var_indices = sorted({int(m) for m in re.findall(r"\{\{(\d+)\}\}", clean_body)})
+        body_component: Dict[str, Any] = {"type": "BODY", "text": clean_body}
+        if var_indices:
+            samples = (
+                [str(x) for x in example_params[: len(var_indices)]]
+                if example_params
+                else [f"Sample {i}" for i in var_indices]
+            )
+            while len(samples) < len(var_indices):
+                samples.append(f"Sample {len(samples) + 1}")
+            body_component["example"] = {"body_text": [samples]}
+
         components: list[Dict[str, Any]] = []
         if header_text.strip():
             components.append({"type": "HEADER", "format": "TEXT", "text": header_text.strip()})
-        components.append({"type": "BODY", "text": body_text.strip()})
+        components.append(body_component)
         if footer_text.strip():
             components.append({"type": "FOOTER", "text": footer_text.strip()})
+        if buttons:
+            components.append({"type": "BUTTONS", "buttons": buttons})
 
         url = f"https://graph.facebook.com/{self.api_version}/{account_id}/message_templates"
         payload = {
@@ -502,159 +521,6 @@ class MetaWhatsAppClient:
             response.raise_for_status()
             return response.json()
 
-    async def call_graph_api(
-        self,
-        method: str,
-        path: str,
-        params: Optional[Dict[str, Any]] = None,
-        json_body: Optional[Dict[str, Any]] = None,
-        phone_number_id: Optional[str] = None,
-        waba_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Execute any Meta WhatsApp Cloud / Graph API operation dynamically."""
-        token = self.access_token
-        pnid = phone_number_id or self.phone_number_id
-        resolved_waba = waba_id or self.waba_id or settings.META_WABA_ID
-        if not token:
-            raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
-
-        clean_path = (path or "").strip().lstrip("/")
-        if clean_path.startswith("http://") or clean_path.startswith("https://") or ".." in clean_path:
-            raise ValueError("Only relative Meta Graph API paths are allowed.")
-        for placeholder in ("{Version}", "{version}", "{api_version}"):
-            clean_path = clean_path.replace(f"{placeholder}/", "").replace(placeholder, "")
-        clean_path = clean_path.lstrip("/")
-
-        if any(k in clean_path for k in ("{Phone-Number-ID}", "{phone_number_id}")):
-            if not pnid:
-                raise RuntimeError("META_WHATSAPP_PHONE_NUMBER_ID is required for this endpoint.")
-            clean_path = clean_path.replace("{Phone-Number-ID}", pnid).replace("{phone_number_id}", pnid)
-        if any(k in clean_path for k in ("{WABA-ID}", "{waba_id}", "{whatsapp_business_account_id}")):
-            if not resolved_waba:
-                raise RuntimeError("META_WABA_ID is required for this endpoint.")
-            clean_path = (
-                clean_path.replace("{WABA-ID}", resolved_waba)
-                .replace("{waba_id}", resolved_waba)
-                .replace("{whatsapp_business_account_id}", resolved_waba)
-            )
-
-        http_method = (method or "GET").upper()
-        if http_method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-            raise ValueError(f"Unsupported HTTP method: {http_method}")
-
-        url = f"https://graph.facebook.com/{self.api_version}/{clean_path}"
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            response = await client.request(
-                http_method,
-                url,
-                params=params or None,
-                json=json_body if http_method in {"POST", "PUT", "PATCH"} else None,
-                headers=headers,
-            )
-            response.raise_for_status()
-            return response.json() if response.content else {"ok": True}
-
-    async def send_cta_url_message(
-        self,
-        to: str,
-        body_text: str,
-        cta_label: str,
-        cta_url: str,
-        header_text: str = "",
-        footer_text: str = "",
-        phone_number_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Send a WhatsApp interactive CTA URL message (e.g. Locate Me button)."""
-        token = self.access_token
-        pnid = phone_number_id or self.phone_number_id
-        if not token or not pnid:
-            raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID in agent-orchestrator/.env.")
-
-        interactive: Dict[str, Any] = {
-            "type": "cta_url",
-            "body": {"text": body_text[:1024]},
-            "action": {
-                "name": "cta_url",
-                "parameters": {
-                    "display_text": cta_label[:20],
-                    "url": cta_url,
-                },
-            },
-        }
-        if header_text.strip():
-            interactive["header"] = {"type": "text", "text": header_text[:60]}
-        if footer_text.strip():
-            interactive["footer"] = {"text": footer_text[:60]}
-
-        url = f"https://graph.facebook.com/{self.api_version}/{pnid}/messages"
-        payload = {
-            "messaging_product": "whatsapp",
-            "recipient_type": "individual",
-            "to": to.replace("@c.us", ""),
-            "type": "interactive",
-            "interactive": interactive,
-        }
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.post(url, json=payload, headers=headers)
-            response.raise_for_status()
-            return response.json()
-
-    async def call_graph_api(
-        self,
-        method: str,
-        path: str,
-        params: Optional[Dict[str, Any]] = None,
-        json_body: Optional[Dict[str, Any]] = None,
-        phone_number_id: Optional[str] = None,
-        waba_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Execute any Meta WhatsApp Cloud / Graph API operation dynamically."""
-        token = self.access_token
-        pnid = phone_number_id or self.phone_number_id
-        resolved_waba = waba_id or self.waba_id or settings.META_WABA_ID
-        if not token:
-            raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
-
-        clean_path = (path or "").strip().lstrip("/")
-        if clean_path.startswith("http://") or clean_path.startswith("https://") or ".." in clean_path:
-            raise ValueError("Only relative Meta Graph API paths are allowed.")
-        for placeholder in ("{Version}", "{version}", "{api_version}"):
-            clean_path = clean_path.replace(f"{placeholder}/", "").replace(placeholder, "")
-        clean_path = clean_path.lstrip("/")
-
-        if any(k in clean_path for k in ("{Phone-Number-ID}", "{phone_number_id}")):
-            if not pnid:
-                raise RuntimeError("META_WHATSAPP_PHONE_NUMBER_ID is required for this endpoint.")
-            clean_path = clean_path.replace("{Phone-Number-ID}", pnid).replace("{phone_number_id}", pnid)
-        if any(k in clean_path for k in ("{WABA-ID}", "{waba_id}", "{whatsapp_business_account_id}")):
-            if not resolved_waba:
-                raise RuntimeError("META_WABA_ID is required for this endpoint.")
-            clean_path = (
-                clean_path.replace("{WABA-ID}", resolved_waba)
-                .replace("{waba_id}", resolved_waba)
-                .replace("{whatsapp_business_account_id}", resolved_waba)
-            )
-
-        http_method = (method or "GET").upper()
-        if http_method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-            raise ValueError(f"Unsupported HTTP method: {http_method}")
-
-        url = f"https://graph.facebook.com/{self.api_version}/{clean_path}"
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            response = await client.request(
-                http_method,
-                url,
-                params=params or None,
-                json=json_body if http_method in {"POST", "PUT", "PATCH"} else None,
-                headers=headers,
-            )
-            response.raise_for_status()
-            return response.json() if response.content else {"ok": True}
-
-
     async def create_group(
         self,
         subject: str,
@@ -682,70 +548,62 @@ class MetaWhatsAppClient:
             response.raise_for_status()
             return response.json()
 
-    async def call_graph_api(
-        self,
-        method: str,
-        path: str,
-        params: Optional[Dict[str, Any]] = None,
-        json_body: Optional[Dict[str, Any]] = None,
-        phone_number_id: Optional[str] = None,
-        waba_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Execute any Meta WhatsApp Cloud / Graph API operation dynamically."""
+    async def get_group_invite_link(self, group_id: str) -> str:
+        """Fetch or generate the invite link for a Meta WhatsApp group."""
         token = self.access_token
-        pnid = phone_number_id or self.phone_number_id
-        resolved_waba = waba_id or self.waba_id or settings.META_WABA_ID
         if not token:
             raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
-
-        clean_path = (path or "").strip().lstrip("/")
-        if clean_path.startswith("http://") or clean_path.startswith("https://") or ".." in clean_path:
-            raise ValueError("Only relative Meta Graph API paths are allowed.")
-        for placeholder in ("{Version}", "{version}", "{api_version}"):
-            clean_path = clean_path.replace(f"{placeholder}/", "").replace(placeholder, "")
-        clean_path = clean_path.lstrip("/")
-
-        if any(k in clean_path for k in ("{Phone-Number-ID}", "{phone_number_id}")):
-            if not pnid:
-                raise RuntimeError("META_WHATSAPP_PHONE_NUMBER_ID is required for this endpoint.")
-            clean_path = clean_path.replace("{Phone-Number-ID}", pnid).replace("{phone_number_id}", pnid)
-        if any(k in clean_path for k in ("{WABA-ID}", "{waba_id}", "{whatsapp_business_account_id}")):
-            if not resolved_waba:
-                raise RuntimeError("META_WABA_ID is required for this endpoint.")
-            clean_path = (
-                clean_path.replace("{WABA-ID}", resolved_waba)
-                .replace("{waba_id}", resolved_waba)
-                .replace("{whatsapp_business_account_id}", resolved_waba)
-            )
-
-        http_method = (method or "GET").upper()
-        if http_method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-            raise ValueError(f"Unsupported HTTP method: {http_method}")
-
-        url = f"https://graph.facebook.com/{self.api_version}/{clean_path}"
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            response = await client.request(
-                http_method,
-                url,
-                params=params or None,
-                json=json_body if http_method in {"POST", "PUT", "PATCH"} else None,
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            for url, params in (
+                (f"https://graph.facebook.com/{self.api_version}/{group_id}", {"fields": "invite_link"}),
+                (f"https://graph.facebook.com/{self.api_version}/{group_id}/invite_link", None),
+            ):
+                resp = await client.get(url, params=params, headers=headers)
+                if resp.status_code < 400 and resp.content:
+                    link = str((resp.json() or {}).get("invite_link") or "").strip()
+                    if link:
+                        return link
+            create_resp = await client.post(
+                f"https://graph.facebook.com/{self.api_version}/{group_id}/invite_link",
+                json={"messaging_product": "whatsapp"},
                 headers=headers,
             )
-            response.raise_for_status()
-            return response.json() if response.content else {"ok": True}
+            create_resp.raise_for_status()
+            return str((create_resp.json() or {}).get("invite_link") or "").strip()
 
-    async def get_group_invite_link(self, group_id: str) -> str:
-        """Fetch the invite link for a Meta WhatsApp group."""
+    async def delete_group(self, group_id: str) -> Dict[str, Any]:
+        """Delete a Meta WhatsApp group."""
         token = self.access_token
         if not token:
             raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
-        url = f"https://graph.facebook.com/{self.api_version}/{group_id}/invite_link"
+        url = f"https://graph.facebook.com/{self.api_version}/{group_id}"
         headers = {"Authorization": f"Bearer {token}"}
         async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.get(url, headers=headers)
+            response = await client.delete(url, headers=headers)
             response.raise_for_status()
-            return str((response.json() or {}).get("invite_link") or "")
+            return response.json() if response.content else {"success": True}
+
+    async def create_qr_deep_link(
+        self,
+        prefilled_message: str,
+        phone_number_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Create an official Meta wa.me/message/... short link + QR image for group/broadcast opt-in."""
+        token = self.access_token
+        pnid = phone_number_id or self.phone_number_id
+        if not token or not pnid:
+            raise RuntimeError("Set META_WHATSAPP_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID in agent-orchestrator/.env.")
+        url = f"https://graph.facebook.com/{self.api_version}/{pnid}/message_qrdls"
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        payload = {
+            "prefilled_message": prefilled_message.strip()[:140],
+            "generate_qr_image": "PNG",
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            return response.json()
 
     async def list_groups(
         self,
@@ -789,56 +647,3 @@ class MetaWhatsAppClient:
             response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             return response.json()
-
-    async def call_graph_api(
-        self,
-        method: str,
-        path: str,
-        params: Optional[Dict[str, Any]] = None,
-        json_body: Optional[Dict[str, Any]] = None,
-        phone_number_id: Optional[str] = None,
-        waba_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Execute any Meta WhatsApp Cloud / Graph API operation dynamically."""
-        token = self.access_token
-        pnid = phone_number_id or self.phone_number_id
-        resolved_waba = waba_id or self.waba_id or settings.META_WABA_ID
-        if not token:
-            raise RuntimeError("Set META_WHATSAPP_TOKEN in agent-orchestrator/.env.")
-
-        clean_path = (path or "").strip().lstrip("/")
-        if clean_path.startswith("http://") or clean_path.startswith("https://") or ".." in clean_path:
-            raise ValueError("Only relative Meta Graph API paths are allowed.")
-        for placeholder in ("{Version}", "{version}", "{api_version}"):
-            clean_path = clean_path.replace(f"{placeholder}/", "").replace(placeholder, "")
-        clean_path = clean_path.lstrip("/")
-
-        if any(k in clean_path for k in ("{Phone-Number-ID}", "{phone_number_id}")):
-            if not pnid:
-                raise RuntimeError("META_WHATSAPP_PHONE_NUMBER_ID is required for this endpoint.")
-            clean_path = clean_path.replace("{Phone-Number-ID}", pnid).replace("{phone_number_id}", pnid)
-        if any(k in clean_path for k in ("{WABA-ID}", "{waba_id}", "{whatsapp_business_account_id}")):
-            if not resolved_waba:
-                raise RuntimeError("META_WABA_ID is required for this endpoint.")
-            clean_path = (
-                clean_path.replace("{WABA-ID}", resolved_waba)
-                .replace("{waba_id}", resolved_waba)
-                .replace("{whatsapp_business_account_id}", resolved_waba)
-            )
-
-        http_method = (method or "GET").upper()
-        if http_method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-            raise ValueError(f"Unsupported HTTP method: {http_method}")
-
-        url = f"https://graph.facebook.com/{self.api_version}/{clean_path}"
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            response = await client.request(
-                http_method,
-                url,
-                params=params or None,
-                json=json_body if http_method in {"POST", "PUT", "PATCH"} else None,
-                headers=headers,
-            )
-            response.raise_for_status()
-            return response.json() if response.content else {"ok": True}
