@@ -239,7 +239,10 @@ async def _dispatch_attendance_to_groups(
             else:
                 results.append({"provider": "openwa", "group_id": gid or "unlinked", "group_name": target.get("group_name"), "queued": False, "reason": "pending_openwa_group_jid"})
 
-        for ph in notify_phones:
+        import random
+        shuffled_phones = list(notify_phones)
+        random.shuffle(shuffled_phones)
+        for ph in shuffled_phones:
             ok = await queue_openwa_outbound({
                 "session_id": openwa_session_id,
                 "to": ph,

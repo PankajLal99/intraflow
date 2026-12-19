@@ -990,15 +990,46 @@ async def queue_openwa_outbound(job: Dict[str, Any]) -> bool:
         return False
 
 
+def randomize_openwa_text(text: str, event_type: str = "") -> str:
+    """Add subtle natural phrasing variation so multi-recipient OpenWA messages are never byte-identical."""
+    import random
+
+    raw = (text or "").strip()
+    if not raw:
+        return raw
+
+    if "attendance" in (event_type or "").lower() or "check" in (event_type or "").lower():
+        signoffs = [
+            "— Attendance Desk",
+            "— MT Staff Log",
+            "— Store Update",
+            "— Daily Tracker",
+            "— Team Desk",
+        ]
+    else:
+        signoffs = [
+            "— Manish Traders",
+            "— MT Desk",
+            "— Store Update",
+            "— Team Notice",
+        ]
+
+    prefixes = ["", "", "• ", "📌 "]
+    prefix = random.choice(prefixes)
+    signoff = random.choice(signoffs)
+    body = f"{prefix}{raw}" if prefix and not raw.startswith(prefix) else raw
+    return f"{body}\n_{signoff}_"
+
+
 async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
-    """Deliver a single queued one-way OpenWA message with human-like typing & anti-ban guards."""
+    """Deliver a single queued one-way OpenWA message with human-like typing, text randomizer & anti-ban guards."""
     import random
     from src.services.openwa_client import OpenWAClient
 
     session_id = str(job.get("session_id") or "").strip()
     to = str(job.get("to") or "").strip()
     invite_link = str(job.get("invite_link") or "").strip()
-    text = str(job.get("text") or "")
+    text = randomize_openwa_text(str(job.get("text") or ""), str(job.get("event_type") or ""))
     image_base64 = str(job.get("image_base64") or "")
     image_filename = str(job.get("image_filename") or "image.png")
 

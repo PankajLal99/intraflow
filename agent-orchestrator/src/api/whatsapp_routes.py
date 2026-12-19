@@ -1097,7 +1097,10 @@ async def dispatch_whatsapp_group_event(
             else:
                 queue_errors.append("group: Redis queue unavailable")
 
-        for ph in member_phones:
+        import random
+        shuffled_phones = list(member_phones)
+        random.shuffle(shuffled_phones)
+        for ph in shuffled_phones:
             ok = await queue_openwa_outbound({
                 "session_id": openwa_session_id,
                 "to": ph,
