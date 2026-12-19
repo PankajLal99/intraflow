@@ -82,7 +82,14 @@ Specialized Agents (LangChain)
 Monitoring (Prometheus + Grafana + Loki)
 ```
 
-How this project started, and which decisions stuck: [docs/ORIGIN.md](docs/ORIGIN.md).
+## 📚 Documentation
+
+- **[Documentation Index & Architecture](docs/README.md)** — Central map of the current platform (FastAPI, Next.js, Meta Cloud API, OpenWA, MCP)
+- **[Onboarding A-to-Z](docs/ONBOARDING_A_TO_Z.md)** — Complete step-by-step guide from scratch to production setup and customer onboarding end
+- **[Meta / Facebook Permissions & Webhooks](docs/META_FACEBOOK_PERMISSIONS.md)** — Required scopes, token types (24h, 60-day, System User PAT, Embedded Signup), Graph API endpoints, and App Review checklist
+- **[What We Have vs. What We Don't Have](docs/CAPABILITIES_AND_GAPS.md)** — Codebase-verified audit of implemented features, gaps, and prioritized roadmap
+- **[OpenWA Alternatives & WhatsApp Providers](docs/WHATSAPP_PROVIDERS_AND_OPENWA_ALTERNATIVES.md)** — Comparison of Meta Cloud API, Meta Coexistence, Evolution API, WAHA, Baileys, whatsmeow, OpenBSP, and BSPs
+- **[Project Origin](docs/ORIGIN.md)** — How this project started, and which decisions stuck
 
 Environment template: [.env.example](.env.example)
 

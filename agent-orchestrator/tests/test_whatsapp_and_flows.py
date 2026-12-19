@@ -243,3 +243,57 @@ async def test_tenant_scoped_apis_and_api_step_runner():
     assert res["trace"][1]["type"] == "api"
     assert res["trace"][2]["type"] == "agent"
     assert res["trace"][2]["agent_type"] == "api_summarizer"
+
+
+@pytest.mark.asyncio
+async def test_openwa_attendance_dispatch_to_group_and_phones(monkeypatch):
+    """Attendance check-in/out dispatches via OpenWA to resolved group JID and notification phones."""
+    from types import SimpleNamespace
+    from src.api.ai_command_routes import AttendanceEventRequest, _dispatch_attendance_to_groups
+    from src.services.openwa_client import OpenWAClient
+
+    sent_calls = []
+
+    async def fake_join(self, session_id, invite_link_or_code):
+        assert session_id == "manish-traders-wa"
+        assert "Homy5spCC5hBFVa5SjE4X3" in invite_link_or_code
+        return "120363000000000001@g.us"
+
+    async def fake_send_text(self, session_id, to, text):
+        sent_calls.append((session_id, to, text))
+        return {"ok": True, "to": to}
+
+    monkeypatch.setattr(OpenWAClient, "join_group_by_link", fake_join)
+    monkeypatch.setattr(OpenWAClient, "send_text_message", fake_send_text)
+
+    tenant = SimpleNamespace(
+        name="Manish Traders",
+        context={
+            "whatsapp_provider": "openwa",
+            "openwa_session_id": "manish-traders-wa",
+            "attendance_notify_phones": ["9009747829", "+91 83054 86161"],
+            "group_automations": [
+                {
+                    "id": "manish-att-grp1",
+                    "group_id": "local-group-manish-att-grp1",
+                    "group_name": "Manish Traders Attendance",
+                    "invite_link": "https://chat.whatsapp.com/Homy5spCC5hBFVa5SjE4X3?mode=gi_t",
+                    "phones": ["919009747829", "918305486161"],
+                    "events": ["attendance_checkin", "attendance_checkout"],
+                    "enabled": True,
+                }
+            ],
+        },
+    )
+
+    res = await _dispatch_attendance_to_groups(
+        tenant,
+        AttendanceEventRequest(employee_name="Ramesh", event_type="check_in", store_name="Main Store"),
+    )
+    assert res["event"] == "check_in"
+    assert "Attendance Check-In" in res["message"]
+    targets = [call[1] for call in sent_calls]
+    assert "120363000000000001@g.us" in targets
+    assert "919009747829" in targets
+    assert "918305486161" in targets
+    assert all(call[0] == "manish-traders-wa" for call in sent_calls)

@@ -1010,7 +1010,70 @@ async def dispatch_whatsapp_group_event(
                 errors.append(f"{ph}: {str(p_exc)[:120]}")
         return {"sent_to": sent_to, "errors": errors}
 
-    if not request.dry_run and meta_client.access_token and meta_client.phone_number_id:
+    openwa_session_id = str(t_ctx.get("openwa_session_id") or "").strip()
+    prefer_openwa = str(t_ctx.get("whatsapp_provider") or "").lower() == "openwa" or bool(openwa_session_id)
+
+    if not request.dry_run and prefer_openwa and openwa_session_id:
+        import asyncio
+        openwa = OpenWAClient()
+        openwa_sent: List[str] = []
+        openwa_errors: List[str] = []
+        resolved_group_target = target if is_group_target else ""
+        if not resolved_group_target and matched_saved:
+            inv = str(matched_saved.get("invite_link") or request.group_link or "").strip()
+            if inv and "chat.whatsapp.com" in inv:
+                joined_gid = await openwa.join_group_by_link(openwa_session_id, inv)
+                if joined_gid:
+                    resolved_group_target = joined_gid
+        if resolved_group_target:
+            try:
+                if image_bytes and request.image_base64:
+                    await openwa.send_image_message(
+                        session_id=openwa_session_id,
+                        to=resolved_group_target,
+                        image_base64=request.image_base64,
+                        filename=request.image_filename or "invoice.png",
+                        caption=request.message,
+                    )
+                else:
+                    await openwa.send_text_message(
+                        session_id=openwa_session_id,
+                        to=resolved_group_target,
+                        text=request.message,
+                    )
+                openwa_sent.append(resolved_group_target)
+            except Exception as ow_exc:
+                openwa_errors.append(f"{resolved_group_target}: {str(ow_exc)[:120]}")
+
+        for ph in member_phones:
+            try:
+                if openwa_sent or openwa_errors:
+                    await asyncio.sleep(1.5)
+                if image_bytes and request.image_base64:
+                    await openwa.send_image_message(
+                        session_id=openwa_session_id,
+                        to=ph,
+                        image_base64=request.image_base64,
+                        filename=request.image_filename or "invoice.png",
+                        caption=request.message,
+                    )
+                else:
+                    await openwa.send_text_message(
+                        session_id=openwa_session_id,
+                        to=ph,
+                        text=request.message,
+                    )
+                openwa_sent.append(ph)
+            except Exception as ph_exc:
+                openwa_errors.append(f"{ph}: {str(ph_exc)[:120]}")
+
+        if openwa_sent:
+            delivery_status = "sent"
+            target = ",".join(openwa_sent)
+            provider_resp = {"provider": "openwa", "sent_to": openwa_sent, "errors": openwa_errors}
+        else:
+            provider_resp = {"queued": True, "provider": "openwa", "openwa_note": "; ".join(openwa_errors)[:260] or "OpenWA session not connected"}
+    elif not request.dry_run and meta_client.access_token and meta_client.phone_number_id:
         if is_group_target and target:
             try:
                 if image_bytes:

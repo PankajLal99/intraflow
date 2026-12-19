@@ -11,10 +11,18 @@ services:
       - NODE_ENV=production
       - PORT=2785
       - DATABASE_TYPE=postgres
-      - DATABASE_URL=postgresql://whatsapp:whatsapp123@postgres:5432/openwa
+      - DATABASE_HOST=postgres
+      - DATABASE_PORT=5432
+      - DATABASE_USERNAME=whatsapp
+      - DATABASE_PASSWORD=whatsapp123
+      - DATABASE_NAME=whatsapp
+      - DATABASE_URL=postgresql://whatsapp:whatsapp123@postgres:5432/whatsapp
       - STORAGE_TYPE=local
-      - STORAGE_LOCAL_PATH=/app/media
+      - STORAGE_LOCAL_PATH=/app/data/media
+      - API_KEY_PEPPER=${OPENWA_API_KEY_PEPPER:-intraflow-openwa-pepper}
       - REDIS_ENABLED=true
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
       - REDIS_URL=redis://redis:6379
       - ENABLE_SWAGGER=true
       # Webhook configuration - points directly to FastAPI service
