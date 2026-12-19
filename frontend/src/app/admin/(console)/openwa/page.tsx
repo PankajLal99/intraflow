@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import axios from 'axios'
-import { Loader2, LogOut, MessageCircle, QrCode, RefreshCw } from 'lucide-react'
+import { ExternalLink, Loader2, LogOut, MessageCircle, QrCode, RefreshCw } from 'lucide-react'
 import { API } from '@/lib/workspace'
 
 interface AdminOpenWASession {
@@ -111,15 +111,26 @@ export default function AdminOpenWAPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={loadSessions}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh Sessions
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="https://openwa.intraflow.in"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            Raw Docker UI
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+          <button
+            type="button"
+            onClick={loadSessions}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh Sessions
+          </button>
+        </div>
       </div>
 
       <div className="flex items-center gap-2 rounded-xl border bg-white px-4 py-3 text-sm">
