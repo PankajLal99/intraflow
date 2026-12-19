@@ -991,7 +991,7 @@ async def queue_openwa_outbound(job: Dict[str, Any]) -> bool:
 
 
 def randomize_openwa_text(text: str, event_type: str = "") -> str:
-    """Add subtle natural phrasing variation so multi-recipient OpenWA messages are never byte-identical."""
+    """Fast local fallback variation so multi-recipient OpenWA messages are never byte-identical."""
     import random
 
     raw = (text or "").strip()
@@ -1021,6 +1021,53 @@ def randomize_openwa_text(text: str, event_type: str = "") -> str:
     return f"{body}\n_{signoff}_"
 
 
+async def rephrase_openwa_text(text: str, event_type: str = "") -> str:
+    """Use OpenRouter free model with minimal tokens to subtly reword one-way OpenWA messages."""
+    import httpx
+
+    raw = (text or "").strip()
+    if not raw:
+        return raw
+
+    api_key = (settings.OPENROUTER_API_KEY or "").strip()
+    if not api_key:
+        return randomize_openwa_text(raw, event_type)
+
+    base_url = (settings.OPENROUTER_BASE_URL or "https://openrouter.ai/api/v1").rstrip("/")
+    model = settings.LLM_MODEL if "openrouter" in (settings.LLM_MODEL or "").lower() else "openrouter/free"
+
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.post(
+                f"{base_url}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "max_tokens": 90,
+                    "temperature": 0.85,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "Rephrase this WhatsApp alert slightly in very short text. Keep all names, times, dates, and numbers exact. Output only the message.",
+                        },
+                        {"role": "user", "content": raw[:400]},
+                    ],
+                },
+            )
+            if resp.status_code < 400:
+                choices = (resp.json() or {}).get("choices") or []
+                rephrased = str(((choices[0] or {}).get("message") or {}).get("content") or "").strip() if choices else ""
+                if 10 <= len(rephrased) <= 500:
+                    return rephrased
+    except Exception as exc:
+        logger.debug("OpenRouter rephrase fallback to local randomizer: %s", exc)
+
+    return randomize_openwa_text(raw, event_type)
+
+
 async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     """Deliver a single queued one-way OpenWA message with human-like typing, text randomizer & anti-ban guards."""
     import random
@@ -1029,7 +1076,7 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     session_id = str(job.get("session_id") or "").strip()
     to = str(job.get("to") or "").strip()
     invite_link = str(job.get("invite_link") or "").strip()
-    text = randomize_openwa_text(str(job.get("text") or ""), str(job.get("event_type") or ""))
+    text = await rephrase_openwa_text(str(job.get("text") or ""), str(job.get("event_type") or ""))
     image_base64 = str(job.get("image_base64") or "")
     image_filename = str(job.get("image_filename") or "image.png")
 
