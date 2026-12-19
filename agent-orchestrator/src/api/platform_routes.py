@@ -363,3 +363,114 @@ async def update_feature_request_status(
         "status": fr.status,
         "created_at": fr.created_at.isoformat() if fr.created_at else "",
     }
+
+
+@router.get("/openwa/sessions")
+async def platform_list_openwa_sessions(
+    _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Super-admin view of all central OpenWA sessions mapped to customer workspaces."""
+    import httpx
+    from src.database.models import WhatsAppSession
+    from src.services.openwa_client import OpenWAClient
+
+    tenants = {t.id: t for t in (await db.execute(select(Tenant))).scalars().all()}
+    db_sessions = list((await db.execute(select(WhatsAppSession))).scalars().all())
+    db_by_name = {s.session_id: s for s in db_sessions}
+
+    client = OpenWAClient()
+    live_items: list[dict] = []
+    gateway_reachable = False
+    gateway_error = ""
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as http:
+            resp = await http.get(f"{client.base_url}/sessions", headers=client.headers)
+            resp.raise_for_status()
+            raw = resp.json()
+            live_items = raw.get("data") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+            gateway_reachable = True
+    except Exception as exc:
+        gateway_error = str(exc)
+
+    seen_names: set[str] = set()
+    rows: list[dict] = []
+    for item in live_items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("id") or "")
+        seen_names.add(name)
+        db_row = db_by_name.get(name)
+        tenant = tenants.get(db_row.tenant_id) if db_row else None
+        rows.append({
+            "session_id": name,
+            "openwa_uuid": str(item.get("id") or ""),
+            "tenant_id": str(tenant.id) if tenant else None,
+            "tenant_name": tenant.name if tenant else "Unassigned",
+            "tenant_slug": tenant.slug if tenant else "",
+            "phone": item.get("phone") or (db_row.phone_number if db_row else "") or "",
+            "push_name": item.get("pushName") or "",
+            "status": item.get("status") or "unknown",
+            "engine_loaded": bool(item.get("engineLoaded", False)),
+            "last_error": item.get("lastError") or "",
+            "connected_at": item.get("connectedAt"),
+            "last_active": item.get("lastActive"),
+        })
+
+    for s in db_sessions:
+        if s.session_id in seen_names:
+            continue
+        tenant = tenants.get(s.tenant_id)
+        rows.append({
+            "session_id": s.session_id,
+            "openwa_uuid": "",
+            "tenant_id": str(tenant.id) if tenant else None,
+            "tenant_name": tenant.name if tenant else "Unassigned",
+            "tenant_slug": tenant.slug if tenant else "",
+            "phone": s.phone_number or "",
+            "push_name": "",
+            "status": s.status or "not_started",
+            "engine_loaded": False,
+            "last_error": "",
+            "connected_at": s.connected_at.isoformat() if s.connected_at else None,
+            "last_active": s.last_active_at.isoformat() if s.last_active_at else None,
+        })
+
+    return {
+        "gateway_reachable": gateway_reachable,
+        "gateway_error": gateway_error,
+        "sessions": rows,
+    }
+
+
+@router.post("/openwa/sessions/{session_id}/qr")
+async def platform_openwa_session_qr(
+    session_id: str,
+    _: Dict = Depends(get_platform_admin),
+):
+    """Start (if needed) and return QR code for any OpenWA session from Super Admin."""
+    from src.services.openwa_client import OpenWAClient
+
+    client = OpenWAClient()
+    start_resp = await client.start_session(session_id)
+    state = str((start_resp or {}).get("status") or "").lower()
+    qr_code = None
+    if state not in {"connected", "ready", "authenticated"}:
+        try:
+            qr_resp = await client.get_qr_code(session_id)
+            qr_code = (qr_resp or {}).get("qrCode") or (qr_resp or {}).get("qr")
+        except Exception:
+            qr_code = None
+    return {"session_id": session_id, "status": state or "initializing", "qr_code": qr_code}
+
+
+@router.post("/openwa/sessions/{session_id}/logout")
+async def platform_openwa_session_logout(
+    session_id: str,
+    _: Dict = Depends(get_platform_admin),
+):
+    """Disconnect an OpenWA session from Super Admin."""
+    from src.services.openwa_client import OpenWAClient
+
+    await OpenWAClient().logout_session(session_id)
+    return {"session_id": session_id, "status": "disconnected"}

@@ -521,16 +521,6 @@ export default function SettingsPage() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {isPlatformAdminView && (
-                  <a
-                    href={process.env.NEXT_PUBLIC_OPENWA_URL || 'http://localhost:2785'}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    OpenWA Gateway <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                )}
                 {openwaSessions.filter((s) => !/^\d+$/.test(s.session_id)).length === 0 && (
                   <button
                     type="button"

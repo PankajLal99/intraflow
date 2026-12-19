@@ -3,9 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { ExternalLink, LayoutDashboard, LogOut, Shield, Users } from 'lucide-react'
-
-const OPENWA_DASHBOARD_URL = process.env.NEXT_PUBLIC_OPENWA_URL || 'http://localhost:2785'
+import { LayoutDashboard, LogOut, MessageCircle, Shield, Users } from 'lucide-react'
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter()
@@ -31,6 +29,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const links = [
     { name: 'Overview', href: '/admin', icon: LayoutDashboard },
     { name: 'Clients', href: '/admin/clients', icon: Users },
+    { name: 'OpenWA Gateway', href: '/admin/openwa', icon: MessageCircle },
   ]
 
   return (
@@ -55,17 +54,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               </Link>
             )
           })}
-          <a
-            href={OPENWA_DASHBOARD_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="flex min-h-11 items-center justify-between rounded-lg px-3 text-emerald-300 hover:bg-white/10"
-          >
-            <span className="flex items-center">
-              <ExternalLink className="mr-3 h-5 w-5" />
-              OpenWA Gateway
-            </span>
-          </a>
         </nav>
         <div className="border-t border-white/10 p-4">
           <p className="truncate text-sm">{admin?.full_name || 'Platform admin'}</p>
@@ -81,9 +69,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           <div className="flex gap-4 text-sm font-medium">
             <Link href="/admin">Overview</Link>
             <Link href="/admin/clients">Clients</Link>
-            <a href={OPENWA_DASHBOARD_URL} target="_blank" rel="noreferrer" className="text-emerald-700">
-              OpenWA ↗
-            </a>
+            <Link href="/admin/openwa" className="text-emerald-700">
+              OpenWA
+            </Link>
           </div>
           <button type="button" onClick={logout} className="min-h-11 text-sm text-gray-600">Log out</button>
         </header>
