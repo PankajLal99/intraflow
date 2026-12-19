@@ -1037,7 +1037,7 @@ async def rephrase_openwa_text(text: str, event_type: str = "") -> str:
     model = settings.LLM_MODEL if "openrouter" in (settings.LLM_MODEL or "").lower() else "openrouter/free"
 
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        async with httpx.AsyncClient(timeout=12.0) as client:
             resp = await client.post(
                 f"{base_url}/chat/completions",
                 headers={
@@ -1046,8 +1046,9 @@ async def rephrase_openwa_text(text: str, event_type: str = "") -> str:
                 },
                 json={
                     "model": model,
-                    "max_tokens": 90,
+                    "max_tokens": 180,
                     "temperature": 0.85,
+                    "reasoning": {"effort": "none"},
                     "messages": [
                         {
                             "role": "system",
