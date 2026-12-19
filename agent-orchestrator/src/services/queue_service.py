@@ -1052,19 +1052,21 @@ async def rephrase_openwa_text(text: str, event_type: str = "") -> str:
                     "messages": [
                         {
                             "role": "system",
-                            "content": "Rephrase this WhatsApp alert slightly in very short text. Keep all names, times, dates, and numbers exact. Output only the message.",
+                            "content": "Rewrite this WhatsApp alert in fresh, natural human wording (vary sentence structure/phrases) while keeping all names, IDs, dates, times, and numbers exact. Keep it very short (1-3 lines). Output only the message.",
                         },
                         {"role": "user", "content": raw[:400]},
                     ],
                 },
             )
             if resp.status_code < 400:
-                choices = (resp.json() or {}).get("choices") or []
+                data = resp.json() or {}
+                choices = data.get("choices") or []
                 rephrased = str(((choices[0] or {}).get("message") or {}).get("content") or "").strip() if choices else ""
                 if 10 <= len(rephrased) <= 500:
+                    logger.info("OpenRouter rephrased OpenWA %s via %s", event_type or "alert", data.get("model") or model)
                     return rephrased
     except Exception as exc:
-        logger.debug("OpenRouter rephrase fallback to local randomizer: %s", exc)
+        logger.warning("OpenRouter rephrase fallback to local randomizer: %s", exc)
 
     return randomize_openwa_text(raw, event_type)
 
