@@ -832,7 +832,10 @@ async def execute_inbound_message(
                         )
                 openwa_sent = True
             else:
+                import random
                 openwa = OpenWAClient()
+                await openwa.send_typing_state(session_id=session_id, to=from_number, state="typing")
+                await asyncio.sleep(random.uniform(1.2, 2.5))
                 if buttons:
                     await openwa.send_button_message(
                         session_id=session_id,
@@ -843,7 +846,7 @@ async def execute_inbound_message(
                 else:
                     for idx, chunk in enumerate(replies_list):
                         if idx > 0:
-                            await asyncio.sleep(0.25)
+                            await asyncio.sleep(random.uniform(1.0, 2.0))
                         await openwa.send_text_message(
                             session_id=session_id,
                             to=from_number,
@@ -940,6 +943,34 @@ async def start_worker():
 
 
 OPENWA_OUTBOUND_QUEUE = "openwa_outbound_messages"
+OPENWA_HOURLY_CAP = 40
+OPENWA_DAILY_CAP = 180
+
+
+async def check_openwa_rate_budget(session_id: str) -> bool:
+    """Enforce per-session hourly/daily anti-ban caps in Redis."""
+    from datetime import datetime
+
+    try:
+        redis = await get_redis()
+        now = datetime.utcnow()
+        hour_key = f"openwa_rate:{session_id}:h:{now.strftime('%Y%m%d%H')}"
+        day_key = f"openwa_rate:{session_id}:d:{now.strftime('%Y%m%d')}"
+        h_count = await redis.incr(hour_key)
+        if h_count == 1:
+            await redis.expire(hour_key, 3700)
+        d_count = await redis.incr(day_key)
+        if d_count == 1:
+            await redis.expire(day_key, 86500)
+        if h_count > OPENWA_HOURLY_CAP or d_count > OPENWA_DAILY_CAP:
+            logger.warning(
+                "OpenWA anti-ban rate cap reached for %s (hour=%s/%s, day=%s/%s); skipping send",
+                session_id, h_count, OPENWA_HOURLY_CAP, d_count, OPENWA_DAILY_CAP,
+            )
+            return False
+    except Exception:
+        pass
+    return True
 
 
 async def queue_openwa_outbound(job: Dict[str, Any]) -> bool:
@@ -960,7 +991,8 @@ async def queue_openwa_outbound(job: Dict[str, Any]) -> bool:
 
 
 async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
-    """Deliver a single queued one-way OpenWA message."""
+    """Deliver a single queued one-way OpenWA message with human-like typing & anti-ban guards."""
+    import random
     from src.services.openwa_client import OpenWAClient
 
     session_id = str(job.get("session_id") or "").strip()
@@ -973,6 +1005,10 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     if not session_id or (not to and not invite_link):
         return False
 
+    if not await check_openwa_rate_budget(session_id):
+        message_queue_counter.labels(status="openwa_outbound_rate_capped").inc()
+        return False
+
     openwa = OpenWAClient()
     if not to and invite_link and "chat.whatsapp.com" in invite_link:
         resolved = await openwa.join_group_by_link(session_id, invite_link)
@@ -980,6 +1016,10 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
             logger.warning("OpenWA outbound job could not resolve group link %s", invite_link)
             return False
         to = resolved
+
+    await openwa.send_typing_state(session_id=session_id, to=to, state="typing")
+    typing_delay = min(2.8, max(1.1, len(text) / 90.0)) + random.uniform(0.2, 0.7)
+    await asyncio.sleep(typing_delay)
 
     if image_base64:
         await openwa.send_image_message(
@@ -1002,6 +1042,7 @@ async def start_openwa_outbound_worker():
 
     logger.info("Starting OpenWA outbound delivery queue worker")
     redis = await get_redis()
+    sent_since_pause = 0
 
     while True:
         try:
@@ -1013,7 +1054,12 @@ async def start_openwa_outbound_worker():
                     await process_openwa_outbound_job(job)
                 except Exception as exc:
                     logger.warning("OpenWA outbound delivery failed for %s: %s", job.get("to"), exc)
-                await asyncio.sleep(random.uniform(2.5, 4.5))
+                sent_since_pause += 1
+                if sent_since_pause >= 10:
+                    sent_since_pause = 0
+                    await asyncio.sleep(random.uniform(10.0, 16.0))
+                else:
+                    await asyncio.sleep(random.uniform(3.5, 7.5))
             else:
                 await asyncio.sleep(0.2)
         except Exception as exc:

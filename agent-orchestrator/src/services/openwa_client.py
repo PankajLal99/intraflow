@@ -235,6 +235,22 @@ class OpenWAClient:
             response.raise_for_status()
             return response.json()
 
+    async def send_typing_state(self, session_id: str, to: str, state: str = "typing") -> None:
+        """Best-effort human-like typing/paused presence indicator before sending."""
+        chat_id = format_openwa_chat_id(to)
+        if not chat_id:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                ref = await self._resolve_session_ref(client, session_id)
+                await client.post(
+                    f"{self.base_url}/sessions/{ref}/chats/typing",
+                    json={"chatId": chat_id, "state": state},
+                    headers=self.headers,
+                )
+        except Exception:
+            pass
+
     async def send_image_message(
         self,
         session_id: str,
