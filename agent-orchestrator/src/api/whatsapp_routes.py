@@ -1020,8 +1020,13 @@ async def dispatch_whatsapp_group_event(
                 raw_jid = sg_gid
             break
 
+    extra_att_phones = (
+        list(t_ctx.get("attendance_notify_phones") or [])
+        if ("attendance" in ev_norm or "attendance" in (request.tag or "").lower())
+        else []
+    )
     member_phones: List[str] = []
-    for p in ([*(matched_saved.get("phones") or [])] if matched_saved else []) + ([raw_phone] if raw_phone else []):
+    for p in ([*(matched_saved.get("phones") or [])] if matched_saved else []) + extra_att_phones + ([raw_phone] if raw_phone else []):
         digits = re.sub(r"\D", "", str(p or ""))
         if len(digits) == 10 and digits[0] in "6789":
             digits = f"91{digits}"
@@ -1075,8 +1080,8 @@ async def dispatch_whatsapp_group_event(
         openwa_sent: List[str] = []
         openwa_errors: List[str] = []
         resolved_group_target = target if is_group_target else ""
-        if not resolved_group_target and matched_saved:
-            inv = str(matched_saved.get("invite_link") or request.group_link or "").strip()
+        if not resolved_group_target:
+            inv = str((matched_saved or {}).get("invite_link") or request.group_link or "").strip()
             if inv and "chat.whatsapp.com" in inv:
                 joined_gid = await openwa.join_group_by_link(openwa_session_id, inv)
                 if joined_gid:
