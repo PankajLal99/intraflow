@@ -1048,8 +1048,10 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
             return False
         to = resolved
 
+    # Random human reaction/think delay before starting to type
+    await asyncio.sleep(random.uniform(0.8, 4.2))
     await openwa.send_typing_state(session_id=session_id, to=to, state="typing")
-    typing_delay = min(2.8, max(1.1, len(text) / 90.0)) + random.uniform(0.2, 0.7)
+    typing_delay = min(3.2, max(1.1, len(text) / 85.0)) + random.uniform(0.3, 1.4)
     await asyncio.sleep(typing_delay)
 
     if image_base64:
@@ -1068,12 +1070,11 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
 
 
 async def start_openwa_outbound_worker():
-    """Single-concurrency FIFO worker for one-way OpenWA messages with anti-ban pacing."""
+    """Single-concurrency FIFO worker for one-way OpenWA messages with randomized human timing."""
     import random
 
     logger.info("Starting OpenWA outbound delivery queue worker")
     redis = await get_redis()
-    sent_since_pause = 0
 
     while True:
         try:
@@ -1085,12 +1086,10 @@ async def start_openwa_outbound_worker():
                     await process_openwa_outbound_job(job)
                 except Exception as exc:
                     logger.warning("OpenWA outbound delivery failed for %s: %s", job.get("to"), exc)
-                sent_since_pause += 1
-                if sent_since_pause >= 10:
-                    sent_since_pause = 0
-                    await asyncio.sleep(random.uniform(10.0, 16.0))
+                if random.random() < 0.12:
+                    await asyncio.sleep(random.uniform(12.0, 22.0))
                 else:
-                    await asyncio.sleep(random.uniform(3.5, 7.5))
+                    await asyncio.sleep(random.uniform(3.0, 9.5))
             else:
                 await asyncio.sleep(0.2)
         except Exception as exc:
