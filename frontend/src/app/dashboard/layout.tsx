@@ -95,14 +95,9 @@ export default function DashboardLayout({
 
   const navigation = [
     { name: 'Dashboard', href: '/dashboard', icon: Home },
-    { name: 'AI Chat', href: '/dashboard/ai', icon: Sparkles },
-    { name: 'Workflows', href: '/dashboard/workflows', icon: Workflow },
+    { name: 'OpenWA QR', href: '/dashboard/settings#openwa-qr', icon: MessageCircle },
     { name: 'Groups', href: '/dashboard/groups', icon: Share2 },
-    { name: 'Templates', href: '/dashboard/templates', icon: FileText },
-    { name: 'Agents', href: '/dashboard/agents', icon: Bot },
     { name: 'Conversations', href: '/dashboard/conversations', icon: MessageSquare },
-    { name: 'Analytics', href: '/dashboard/analytics', icon: BarChart3 },
-    { name: 'Team', href: '/dashboard/team', icon: Users },
     { name: 'Settings', href: '/dashboard/settings', icon: Settings },
   ]
 
@@ -203,19 +198,6 @@ export default function DashboardLayout({
           </button>
           <div className="flex-1" />
           <div className="flex items-center gap-2.5">
-            <Link
-              href="/dashboard/ai"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 transition"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              AI Chat
-            </Link>
-            <Link
-              href="/dashboard/workflows/builder"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
-            >
-              + New Workflow
-            </Link>
             <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600">
               {planLabel(tenant)} Plan
             </span>

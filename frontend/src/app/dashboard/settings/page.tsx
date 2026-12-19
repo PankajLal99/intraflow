@@ -594,7 +594,8 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {/* 0. Meta WhatsApp Cloud API — Permanent Access Token (PAT) */}
+          {/* 0. Meta WhatsApp Cloud API — Hidden while using OpenWA */}
+          {(() => { const showMetaPat = false; return showMetaPat })() && (
           <form
             onSubmit={saveMetaPat}
             className={`rounded-2xl border p-5 sm:p-6 shadow-sm space-y-4 bg-white ${
@@ -734,6 +735,7 @@ export default function SettingsPage() {
               )}
             </div>
           </form>
+          )}
 
           {/* 1. Connect ChatGPT / Gemini / Claude (MCP Auto-Connect) */}
           <div className="rounded-2xl border border-emerald-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4">
