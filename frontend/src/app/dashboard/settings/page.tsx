@@ -62,6 +62,16 @@ interface SettingsData {
   }
 }
 
+interface OpenWASessionItem {
+  id: string
+  session_id: string
+  phone_number: string
+  status: string
+  qr_code?: string | null
+  last_connected_at?: string | null
+  note?: string
+}
+
 interface FlaggedConversationItem {
   conversation_id: string
   contact_name: string
@@ -152,6 +162,11 @@ export default function SettingsPage() {
   const [showExchangeFields, setShowExchangeFields] = useState(false)
   const [metaBusy, setMetaBusy] = useState(false)
 
+  // OpenWA QR Pairing
+  const [openwaSessions, setOpenwaSessions] = useState<OpenWASessionItem[]>([])
+  const [openwaBusy, setOpenwaBusy] = useState(false)
+  const [openwaNote, setOpenwaNote] = useState('')
+
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -191,6 +206,13 @@ export default function SettingsPage() {
       .catch(() => {})
   }, [headers])
 
+  const loadOpenwaSessions = useCallback(() => {
+    axios
+      .get(`${API}/api/v1/whatsapp/sessions`, { headers: headers() })
+      .then((res) => setOpenwaSessions(Array.isArray(res.data) ? res.data : []))
+      .catch(() => {})
+  }, [headers])
+
   useEffect(() => {
     axios
       .get(`${API}/api/v1/settings/`, { headers: headers() })
@@ -198,7 +220,81 @@ export default function SettingsPage() {
       .catch(() => setError('Could not load settings.'))
     loadFlagged()
     loadMetaStatus()
-  }, [headers, loadFlagged, loadMetaStatus])
+    loadOpenwaSessions()
+  }, [headers, loadFlagged, loadMetaStatus, loadOpenwaSessions])
+
+  const fetchOpenwaQr = async (sessionId: string) => {
+    setOpenwaBusy(true)
+    setOpenwaNote('')
+    setError('')
+    try {
+      const res = await axios.post(
+        `${API}/api/v1/whatsapp/sessions/${encodeURIComponent(sessionId)}/qr`,
+        {},
+        { headers: headers() },
+      )
+      const updated: OpenWASessionItem = res.data
+      setOpenwaSessions((prev) => {
+        const exists = prev.some((s) => s.session_id === updated.session_id)
+        return exists
+          ? prev.map((s) => (s.session_id === updated.session_id ? updated : s))
+          : [updated, ...prev]
+      })
+      if (updated.note) setOpenwaNote(updated.note)
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not fetch OpenWA QR code.')
+    } finally {
+      setOpenwaBusy(false)
+    }
+  }
+
+  const refreshOpenwaStatus = async (sessionId: string) => {
+    try {
+      const res = await axios.get(
+        `${API}/api/v1/whatsapp/sessions/${encodeURIComponent(sessionId)}/status`,
+        { headers: headers() },
+      )
+      const updated: OpenWASessionItem = res.data
+      setOpenwaSessions((prev) =>
+        prev.map((s) => (s.session_id === updated.session_id ? updated : s)),
+      )
+      if (updated.status === 'connected') {
+        setNotice(`WhatsApp connected on session ${updated.session_id}!`)
+      }
+    } catch {
+      // ignore background poll failures
+    }
+  }
+
+  const createDefaultOpenwaSession = async () => {
+    setOpenwaBusy(true)
+    setError('')
+    try {
+      const slug = data?.workspace?.slug || 'workspace'
+      const res = await axios.post(
+        `${API}/api/v1/whatsapp/sessions`,
+        { session_id: `${slug}-wa` },
+        { headers: headers() },
+      )
+      const created: OpenWASessionItem = res.data
+      setOpenwaSessions((prev) => [created, ...prev])
+      await fetchOpenwaQr(created.session_id)
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not create OpenWA session.')
+      setOpenwaBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    const pendingWithQr = openwaSessions.filter(
+      (s) => !/^\d+$/.test(s.session_id) && s.status !== 'connected' && s.qr_code,
+    )
+    if (pendingWithQr.length === 0) return
+    const timer = setInterval(() => {
+      pendingWithQr.forEach((s) => refreshOpenwaStatus(s.session_id))
+    }, 3500)
+    return () => clearInterval(timer)
+  }, [openwaSessions])
 
   const parseTopicList = (raw: string) =>
     raw
@@ -410,6 +506,94 @@ export default function SettingsPage() {
 
       {data && (
         <>
+          {/* OpenWA WhatsApp QR Pairing */}
+          <div id="openwa-qr" className="rounded-2xl border border-emerald-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                  <MessageCircle className="h-4 w-4 text-emerald-600" />
+                  WhatsApp QR Pairing (OpenWA)
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Link your WhatsApp / WhatsApp Business phone by scanning the QR code under <strong>Linked Devices → Link a Device</strong>.
+                </p>
+              </div>
+              {openwaSessions.filter((s) => !/^\d+$/.test(s.session_id)).length === 0 && (
+                <button
+                  type="button"
+                  onClick={createDefaultOpenwaSession}
+                  disabled={openwaBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {openwaBusy ? 'Starting…' : 'Create & Show QR'}
+                </button>
+              )}
+            </div>
+
+            {openwaNote && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                {openwaNote}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {openwaSessions
+                .filter((s) => !/^\d+$/.test(s.session_id))
+                .map((s) => (
+                  <div key={s.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-semibold text-slate-900">{s.session_id}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            s.status === 'connected'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {s.status === 'connected' ? 'Connected' : 'Waiting for QR Scan'}
+                        </span>
+                      </div>
+                      {s.phone_number && (
+                        <p className="text-xs text-slate-600">Number: {s.phone_number}</p>
+                      )}
+                      <div className="flex flex-wrap gap-2 pt-2">
+                        {s.status !== 'connected' && (
+                          <button
+                            type="button"
+                            onClick={() => fetchOpenwaQr(s.session_id)}
+                            disabled={openwaBusy}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                          >
+                            {openwaBusy ? 'Loading QR…' : s.qr_code ? 'Refresh QR' : 'Show QR Code'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => refreshOpenwaStatus(s.session_id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          Check Status
+                        </button>
+                      </div>
+                    </div>
+
+                    {s.status !== 'connected' && s.qr_code && (
+                      <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={s.qr_code.startsWith('data:') ? s.qr_code : `data:image/png;base64,${s.qr_code}`}
+                          alt={`WhatsApp QR for ${s.session_id}`}
+                          className="h-48 w-48 object-contain"
+                        />
+                        <span className="mt-1.5 text-[11px] text-slate-500">Auto-checks every 3.5s</span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+            </div>
+          </div>
+
           {/* 0. Meta WhatsApp Cloud API — Permanent Access Token (PAT) */}
           <form
             onSubmit={saveMetaPat}

@@ -350,15 +350,71 @@ async def get_session_status(
                 row.status = "connected"
                 row.connected_at = datetime.utcnow()
                 row.qr_code = None
-            elif live.get("qr") or live.get("qrCode"):
+            elif state in {"qr_ready", "initializing", "authenticating", "created"}:
                 row.status = "pending_qr"
-                row.qr_code = live.get("qr") or live.get("qrCode")
+            qr_val = live.get("qrCode") or live.get("qr")
+            if not qr_val and state == "qr_ready":
+                try:
+                    qr_resp = await client.get_qr_code(session_id)
+                    qr_val = (qr_resp or {}).get("qrCode") or (qr_resp or {}).get("qr")
+                except Exception:
+                    pass
+            if qr_val:
+                row.status = "pending_qr"
+                row.qr_code = qr_val
             if live.get("phone") or live.get("phoneNumber"):
                 row.phone_number = live.get("phone") or live.get("phoneNumber")
             await db.commit()
             await db.refresh(row)
     except Exception as exc:
         openwa_note = f"OpenWA gateway unreachable ({exc})."
+
+    return _serialize_session(row, {"openwa_reachable": openwa_reachable, "note": openwa_note})
+
+
+@router.post("/sessions/{session_id}/qr")
+async def start_and_fetch_session_qr(
+    session_id: str,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Start an OpenWA session if needed and return the current scannable QR code."""
+    tenant_id = UUID(current_user["tenant_id"])
+    res = await db.execute(
+        select(WhatsAppSession).where(
+            and_(WhatsAppSession.session_id == session_id, WhatsAppSession.tenant_id == tenant_id)
+        )
+    )
+    row = res.scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="WhatsApp session not found")
+
+    client = OpenWAClient()
+    openwa_reachable = False
+    openwa_note = ""
+    try:
+        start_resp = await client.start_session(session_id)
+        openwa_reachable = True
+        state = str((start_resp or {}).get("status") or "").lower()
+        if state in {"connected", "ready", "authenticated"}:
+            row.status = "connected"
+            row.connected_at = datetime.utcnow()
+            row.qr_code = None
+            if start_resp.get("phone"):
+                row.phone_number = start_resp.get("phone")
+        else:
+            row.status = "pending_qr"
+            try:
+                qr_resp = await client.get_qr_code(session_id)
+                qr_val = (qr_resp or {}).get("qrCode") or (qr_resp or {}).get("qr")
+                if qr_val:
+                    row.qr_code = qr_val
+            except Exception as qr_exc:
+                openwa_note = f"Session starting; click Refresh QR in 3 seconds ({qr_exc})."
+        await db.commit()
+        await db.refresh(row)
+    except Exception as exc:
+        openwa_note = f"OpenWA error: {exc}"
 
     return _serialize_session(row, {"openwa_reachable": openwa_reachable, "note": openwa_note})
 

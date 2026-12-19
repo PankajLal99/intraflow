@@ -28,13 +28,29 @@ class OpenWAClient:
     """Client for interacting with OpenWA API"""
     
     def __init__(self):
-        self.base_url = settings.OPENWA_API_URL
+        self.base_url = settings.OPENWA_API_URL.rstrip("/")
         self.api_key = settings.OPENWA_API_KEY
         self.headers = {
             "Content-Type": "application/json"
         }
         if self.api_key:
+            self.headers["X-API-Key"] = self.api_key
             self.headers["Authorization"] = f"Bearer {self.api_key}"
+
+    async def _resolve_session_ref(self, client: httpx.AsyncClient, session_id: str) -> str:
+        """Resolve a session name (e.g. 'manish-traders-wa') to its OpenWA session UUID if needed."""
+        try:
+            resp = await client.get(f"{self.base_url}/sessions", headers=self.headers)
+            if resp.status_code < 400:
+                data = resp.json()
+                items = data.get("data") if isinstance(data, dict) else data
+                if isinstance(items, list):
+                    for item in items:
+                        if isinstance(item, dict) and (item.get("name") == session_id or item.get("id") == session_id):
+                            return str(item.get("id") or session_id)
+        except Exception:
+            pass
+        return session_id
     
     async def send_text_message(
         self,
@@ -53,27 +69,18 @@ class OpenWAClient:
         Returns:
             API response
         """
-        url = f"{self.base_url}/{session_id}/sendText"
         chat_id = format_openwa_chat_id(to)
+        payload = {"chatId": chat_id, "text": text}
 
-        payload = {
-            "chatId": chat_id,
-            "text": text
-        }
-        
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(
-                    url,
-                    json=payload,
-                    headers=self.headers
-                )
+                ref = await self._resolve_session_ref(client, session_id)
+                url = f"{self.base_url}/sessions/{ref}/messages/send-text"
+                response = await client.post(url, json=payload, headers=self.headers)
                 response.raise_for_status()
-                
                 result = response.json()
                 logger.info(f"Text message sent to {to}")
                 return result
-                
         except httpx.HTTPError as e:
             logger.error(f"Error sending text message: {str(e)}")
             raise
@@ -178,51 +185,53 @@ class OpenWAClient:
             raise
     
     async def get_session_status(self, session_id: str) -> Dict[str, Any]:
-        """
-        Get WhatsApp session status
-        
-        Args:
-            session_id: WhatsApp session ID
-            
-        Returns:
-            Session status
-        """
-        url = f"{self.base_url}/{session_id}/status"
-        
+        """Get WhatsApp session status from OpenWA."""
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.get(url, headers=self.headers)
+                ref = await self._resolve_session_ref(client, session_id)
+                response = await client.get(f"{self.base_url}/sessions/{ref}", headers=self.headers)
                 response.raise_for_status()
                 return response.json()
-                
         except httpx.HTTPError as e:
             logger.error(f"Error getting session status: {str(e)}")
             raise
 
     async def start_session(self, session_id: str, webhook_url: Optional[str] = None) -> Dict[str, Any]:
-        """Start or initialize an OpenWA session."""
-        url = f"{self.base_url}/{session_id}/start"
-        payload: Dict[str, Any] = {}
-        if webhook_url:
-            payload["webhook"] = webhook_url
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(url, json=payload, headers=self.headers)
-            response.raise_for_status()
-            return response.json()
+        """Create (if needed) and start an OpenWA session."""
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            ref = await self._resolve_session_ref(client, session_id)
+            if ref == session_id:
+                create_resp = await client.post(
+                    f"{self.base_url}/sessions",
+                    json={"name": session_id},
+                    headers=self.headers,
+                )
+                if create_resp.status_code < 400:
+                    created = create_resp.json() or {}
+                    ref = str(created.get("id") or ref)
+                else:
+                    ref = await self._resolve_session_ref(client, session_id)
+            start_resp = await client.post(f"{self.base_url}/sessions/{ref}/start", headers=self.headers)
+            if start_resp.status_code == 400 and "already" in start_resp.text.lower():
+                status_resp = await client.get(f"{self.base_url}/sessions/{ref}", headers=self.headers)
+                status_resp.raise_for_status()
+                return status_resp.json()
+            start_resp.raise_for_status()
+            return start_resp.json()
 
     async def get_qr_code(self, session_id: str) -> Dict[str, Any]:
         """Fetch QR code for pairing an OpenWA session."""
-        url = f"{self.base_url}/{session_id}/qr"
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(url, headers=self.headers)
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            ref = await self._resolve_session_ref(client, session_id)
+            response = await client.get(f"{self.base_url}/sessions/{ref}/qr", headers=self.headers)
             response.raise_for_status()
             return response.json()
 
     async def logout_session(self, session_id: str) -> Dict[str, Any]:
         """Disconnect / logout an OpenWA session."""
-        url = f"{self.base_url}/{session_id}/logout"
         async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(url, headers=self.headers)
+            ref = await self._resolve_session_ref(client, session_id)
+            response = await client.post(f"{self.base_url}/sessions/{ref}/logout", headers=self.headers)
             response.raise_for_status()
             return response.json()
 
@@ -235,7 +244,6 @@ class OpenWAClient:
         caption: str = "",
     ) -> Dict[str, Any]:
         """Send a base64 PNG/image via OpenWA."""
-        url = f"{self.base_url}/{session_id}/sendImage"
         data_uri = image_base64 if image_base64.startswith("data:") else f"data:image/png;base64,{image_base64}"
         payload = {
             "chatId": format_openwa_chat_id(to),
@@ -244,7 +252,12 @@ class OpenWAClient:
             "caption": caption or "",
         }
         async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(url, json=payload, headers=self.headers)
+            ref = await self._resolve_session_ref(client, session_id)
+            response = await client.post(
+                f"{self.base_url}/sessions/{ref}/messages/send-image",
+                json=payload,
+                headers=self.headers,
+            )
             response.raise_for_status()
             return response.json()
 
@@ -255,25 +268,25 @@ class OpenWAClient:
             return None
         match = re.search(r"chat\.whatsapp\.com/([A-Za-z0-9]+)", raw)
         code = match.group(1) if match else raw.split("?")[0].strip("/")
-        link = f"https://chat.whatsapp.com/{code}"
         async with httpx.AsyncClient(timeout=20.0) as client:
-            for endpoint, payload in (
-                (f"{self.base_url}/{session_id}/joinGroupViaLink", {"link": link}),
-                (f"{self.base_url}/{session_id}/joinChatByLink", {"link": link}),
-            ):
-                try:
-                    resp = await client.post(endpoint, json=payload, headers=self.headers)
-                    if resp.status_code < 400 and resp.content:
-                        data = resp.json() or {}
-                        gid = str(
-                            data.get("gid")
-                            or data.get("groupId")
-                            or data.get("id")
-                            or (data.get("response") or {}).get("_serialized")
-                            or ""
-                        ).strip()
-                        if gid.endswith("@g.us"):
-                            return gid
-                except Exception:
-                    continue
+            ref = await self._resolve_session_ref(client, session_id)
+            try:
+                resp = await client.post(
+                    f"{self.base_url}/sessions/{ref}/groups/join",
+                    json={"inviteCode": code},
+                    headers=self.headers,
+                )
+                if resp.status_code < 400 and resp.content:
+                    data = resp.json() or {}
+                    gid = str(
+                        data.get("gid")
+                        or data.get("groupId")
+                        or data.get("id")
+                        or (data.get("group") or {}).get("id")
+                        or ""
+                    ).strip()
+                    if gid.endswith("@g.us"):
+                        return gid
+            except Exception:
+                pass
         return None
