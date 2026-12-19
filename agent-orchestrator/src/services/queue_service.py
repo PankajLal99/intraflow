@@ -1026,7 +1026,7 @@ async def rephrase_openwa_text(text: str, event_type: str = "") -> str:
     import httpx
 
     raw = (text or "").strip()
-    if not raw:
+    if not raw or event_type == "direct_chat":
         return raw
 
     api_key = (settings.OPENROUTER_API_KEY or "").strip()
