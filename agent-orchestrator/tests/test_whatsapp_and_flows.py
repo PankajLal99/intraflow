@@ -247,12 +247,18 @@ async def test_tenant_scoped_apis_and_api_step_runner():
 
 @pytest.mark.asyncio
 async def test_openwa_attendance_dispatch_to_group_and_phones(monkeypatch):
-    """Attendance check-in/out dispatches via OpenWA to resolved group JID and notification phones."""
+    """Attendance check-in/out enqueues one-way OpenWA jobs and worker delivers to group JID + phones."""
     from types import SimpleNamespace
     from src.api.ai_command_routes import AttendanceEventRequest, _dispatch_attendance_to_groups
+    from src.services import queue_service
     from src.services.openwa_client import OpenWAClient
 
+    queued_jobs = []
     sent_calls = []
+
+    async def fake_queue_outbound(job):
+        queued_jobs.append(job)
+        return True
 
     async def fake_join(self, session_id, invite_link_or_code):
         assert session_id == "manish-traders-wa"
@@ -263,6 +269,7 @@ async def test_openwa_attendance_dispatch_to_group_and_phones(monkeypatch):
         sent_calls.append((session_id, to, text))
         return {"ok": True, "to": to}
 
+    monkeypatch.setattr(queue_service, "queue_openwa_outbound", fake_queue_outbound)
     monkeypatch.setattr(OpenWAClient, "join_group_by_link", fake_join)
     monkeypatch.setattr(OpenWAClient, "send_text_message", fake_send_text)
 
@@ -292,6 +299,12 @@ async def test_openwa_attendance_dispatch_to_group_and_phones(monkeypatch):
     )
     assert res["event"] == "check_in"
     assert "Attendance Check-In" in res["message"]
+    assert len(queued_jobs) == 3
+
+    for job in queued_jobs:
+        ok = await queue_service.process_openwa_outbound_job(job)
+        assert ok is True
+
     targets = [call[1] for call in sent_calls]
     assert "120363000000000001@g.us" in targets
     assert "919009747829" in targets

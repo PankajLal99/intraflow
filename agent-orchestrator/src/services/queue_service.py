@@ -939,6 +939,88 @@ async def start_worker():
             await asyncio.sleep(1)
 
 
+OPENWA_OUTBOUND_QUEUE = "openwa_outbound_messages"
+
+
+async def queue_openwa_outbound(job: Dict[str, Any]) -> bool:
+    """Enqueue a one-way OpenWA outbound message for paced, single-concurrency FIFO delivery."""
+    try:
+        redis = await get_redis()
+        await redis.lpush(OPENWA_OUTBOUND_QUEUE, json.dumps(job))
+        message_queue_counter.labels(status="openwa_outbound_queued").inc()
+        logger.info(
+            "Queued OpenWA outbound job: session=%s target=%s",
+            job.get("session_id"),
+            job.get("to") or job.get("invite_link"),
+        )
+        return True
+    except Exception as exc:
+        logger.error("Failed to queue OpenWA outbound job: %s", exc, exc_info=True)
+        return False
+
+
+async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
+    """Deliver a single queued one-way OpenWA message."""
+    from src.services.openwa_client import OpenWAClient
+
+    session_id = str(job.get("session_id") or "").strip()
+    to = str(job.get("to") or "").strip()
+    invite_link = str(job.get("invite_link") or "").strip()
+    text = str(job.get("text") or "")
+    image_base64 = str(job.get("image_base64") or "")
+    image_filename = str(job.get("image_filename") or "image.png")
+
+    if not session_id or (not to and not invite_link):
+        return False
+
+    openwa = OpenWAClient()
+    if not to and invite_link and "chat.whatsapp.com" in invite_link:
+        resolved = await openwa.join_group_by_link(session_id, invite_link)
+        if not resolved:
+            logger.warning("OpenWA outbound job could not resolve group link %s", invite_link)
+            return False
+        to = resolved
+
+    if image_base64:
+        await openwa.send_image_message(
+            session_id=session_id,
+            to=to,
+            image_base64=image_base64,
+            filename=image_filename,
+            caption=text,
+        )
+    else:
+        await openwa.send_text_message(session_id=session_id, to=to, text=text)
+
+    message_queue_counter.labels(status="openwa_outbound_sent").inc()
+    return True
+
+
+async def start_openwa_outbound_worker():
+    """Single-concurrency FIFO worker for one-way OpenWA messages with anti-ban pacing."""
+    import random
+
+    logger.info("Starting OpenWA outbound delivery queue worker")
+    redis = await get_redis()
+
+    while True:
+        try:
+            result = await redis.brpop(OPENWA_OUTBOUND_QUEUE, timeout=1)
+            if result:
+                _, job_json = result
+                job = json.loads(job_json)
+                try:
+                    await process_openwa_outbound_job(job)
+                except Exception as exc:
+                    logger.warning("OpenWA outbound delivery failed for %s: %s", job.get("to"), exc)
+                await asyncio.sleep(random.uniform(2.5, 4.5))
+            else:
+                await asyncio.sleep(0.2)
+        except Exception as exc:
+            logger.error("OpenWA outbound worker error: %s", exc, exc_info=True)
+            await asyncio.sleep(1)
+
+
 async def send_expiring_conversation_reminders(
     min_age_hours: float = 20.0,
     max_age_hours: float = 23.5,

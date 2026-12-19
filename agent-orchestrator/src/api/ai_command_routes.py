@@ -221,33 +221,32 @@ async def _dispatch_attendance_to_groups(
 
     results = []
     if prefer_openwa and openwa_session_id:
-        openwa = OpenWAClient()
-        for idx, target in enumerate(targets):
+        from src.services.queue_service import queue_openwa_outbound
+
+        for target in targets:
             gid = str(target.get("group_id") or "").strip()
             invite_link = str(target.get("invite_link") or "").strip()
-            if gid.startswith("local-group-") and invite_link and "chat.whatsapp.com" in invite_link:
-                resolved_gid = await openwa.join_group_by_link(openwa_session_id, invite_link)
-                if resolved_gid:
-                    gid = resolved_gid
-                    target["group_id"] = resolved_gid
-            if gid and not gid.startswith("local-group-"):
-                try:
-                    if idx > 0:
-                        await asyncio.sleep(1.5)
-                    resp = await openwa.send_text_message(session_id=openwa_session_id, to=gid, text=msg)
-                    results.append({"provider": "openwa", "group_id": gid, "group_name": target.get("group_name"), "sent": True, "openwa": resp})
-                except Exception as exc:
-                    results.append({"provider": "openwa", "group_id": gid, "group_name": target.get("group_name"), "sent": False, "error": str(exc)})
+            has_group_dest = bool(gid and not gid.startswith("local-group-")) or ("chat.whatsapp.com" in invite_link)
+            if has_group_dest:
+                ok = await queue_openwa_outbound({
+                    "session_id": openwa_session_id,
+                    "to": "" if gid.startswith("local-group-") else gid,
+                    "invite_link": invite_link if gid.startswith("local-group-") else "",
+                    "text": msg,
+                    "event_type": ev_norm,
+                })
+                results.append({"provider": "openwa", "group_id": gid, "group_name": target.get("group_name"), "queued": ok})
             else:
-                results.append({"provider": "openwa", "group_id": gid or "unlinked", "group_name": target.get("group_name"), "sent": False, "reason": "pending_openwa_group_jid"})
+                results.append({"provider": "openwa", "group_id": gid or "unlinked", "group_name": target.get("group_name"), "queued": False, "reason": "pending_openwa_group_jid"})
 
         for ph in notify_phones:
-            try:
-                await asyncio.sleep(1.5)
-                resp = await openwa.send_text_message(session_id=openwa_session_id, to=ph, text=msg)
-                results.append({"provider": "openwa", "phone": ph, "sent": True, "openwa": resp})
-            except Exception as exc:
-                results.append({"provider": "openwa", "phone": ph, "sent": False, "error": str(exc)})
+            ok = await queue_openwa_outbound({
+                "session_id": openwa_session_id,
+                "to": ph,
+                "text": msg,
+                "event_type": ev_norm,
+            })
+            results.append({"provider": "openwa", "phone": ph, "queued": ok})
     else:
         pnid = str(ctx.get("meta_phone_number_id") or "").strip() or None
         client = MetaWhatsAppClient.from_business(ctx)
