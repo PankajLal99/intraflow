@@ -468,9 +468,18 @@ async def platform_openwa_session_qr(
 async def platform_openwa_session_logout(
     session_id: str,
     _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Disconnect an OpenWA session from Super Admin."""
+    """Disconnect an OpenWA session from Super Admin and sync DB status."""
+    from src.database.models import WhatsAppSession
     from src.services.openwa_client import OpenWAClient
 
     await OpenWAClient().logout_session(session_id)
+    row = (
+        await db.execute(select(WhatsAppSession).where(WhatsAppSession.session_id == session_id))
+    ).scalar_one_or_none()
+    if row is not None:
+        row.status = "disconnected"
+        row.qr_code = None
+        await db.commit()
     return {"session_id": session_id, "status": "disconnected"}

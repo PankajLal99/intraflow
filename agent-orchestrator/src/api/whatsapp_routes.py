@@ -252,14 +252,55 @@ async def list_sessions(
     current_user: Dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> List[Dict[str, Any]]:
-    """List WhatsApp sessions for the authenticated tenant."""
+    """List WhatsApp sessions for the authenticated tenant, synced with live OpenWA status."""
+    import httpx
+
     tenant_id = UUID(current_user["tenant_id"])
     res = await db.execute(
         select(WhatsAppSession)
         .where(WhatsAppSession.tenant_id == tenant_id)
         .order_by(WhatsAppSession.created_at.desc())
     )
-    return [_serialize_session(row) for row in res.scalars().all()]
+    rows = list(res.scalars().all())
+    openwa_rows = [r for r in rows if r.session_id and not r.session_id.isdigit()]
+    if openwa_rows:
+        try:
+            client = OpenWAClient()
+            async with httpx.AsyncClient(timeout=4.0) as http:
+                live_resp = await http.get(f"{client.base_url}/sessions", headers=client.headers)
+                if live_resp.status_code < 400:
+                    raw = live_resp.json()
+                    items = raw.get("data") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+                    by_name = {
+                        str(it.get("name") or it.get("id") or ""): it
+                        for it in items
+                        if isinstance(it, dict)
+                    }
+                    changed = False
+                    for r in openwa_rows:
+                        it = by_name.get(r.session_id)
+                        if it is None:
+                            if r.status == "connected":
+                                r.status = "disconnected"
+                                changed = True
+                            continue
+                        st = str(it.get("status") or "").lower()
+                        mapped = "connected" if st in {"ready", "connected", "authenticated"} else (
+                            "pending_qr" if st in {"qr_ready", "initializing", "authenticating", "created"} else "disconnected"
+                        )
+                        if r.status != mapped:
+                            r.status = mapped
+                            if mapped != "connected":
+                                r.qr_code = None
+                            changed = True
+                        if it.get("phone") and r.phone_number != it.get("phone"):
+                            r.phone_number = it.get("phone")
+                            changed = True
+                    if changed:
+                        await db.commit()
+        except Exception:
+            pass
+    return [_serialize_session(row) for row in rows]
 
 
 @router.post("/sessions", status_code=status.HTTP_201_CREATED)
