@@ -287,6 +287,23 @@ export default function SettingsPage() {
     }
   }
 
+  const disconnectOpenwaSession = async (sessionId: string) => {
+    setOpenwaBusy(true)
+    setError('')
+    try {
+      await axios.delete(
+        `${API}/api/v1/whatsapp/sessions/${encodeURIComponent(sessionId)}`,
+        { headers: headers() },
+      )
+      setOpenwaSessions((prev) => prev.filter((s) => s.session_id !== sessionId))
+      setNotice(`Disconnected session ${sessionId}.`)
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not disconnect session.')
+    } finally {
+      setOpenwaBusy(false)
+    }
+  }
+
   useEffect(() => {
     const pendingWithQr = openwaSessions.filter(
       (s) => !/^\d+$/.test(s.session_id) && s.status !== 'connected' && s.qr_code,
@@ -578,6 +595,14 @@ export default function SettingsPage() {
                           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
                           Check Status
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => disconnectOpenwaSession(s.session_id)}
+                          disabled={openwaBusy}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                        >
+                          Disconnect
                         </button>
                       </div>
                     </div>

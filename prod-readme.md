@@ -92,6 +92,9 @@ ssh aio-django "docker restart intraflow-orchestrator"
 # Full Backend rebuild (only when requirements.txt or Dockerfile changes)
 ssh aio-django "cd /srv/apps/intraflow/agent-orchestrator && docker build -t intraflow-orchestrator . && docker rm -f intraflow-orchestrator && docker run -d --name intraflow-orchestrator --network intraflow-net --restart unless-stopped -p 127.0.0.1:8005:8000 -v /srv/apps/intraflow/agent-orchestrator/src:/app/src --env-file /srv/apps/intraflow/agent-orchestrator/.env -e ENVIRONMENT=production -e DEBUG=false -e DATABASE_URL=postgresql://whatsapp:whatsapp123@intraflow-postgres:5432/whatsapp -e REDIS_URL=redis://intraflow-redis:6379 -e FRONTEND_URL=https://intraflow.in intraflow-orchestrator && docker image prune -f"
 
-# Rebuild & restart Frontend
-ssh aio-django "cd /srv/apps/intraflow/frontend && docker build --build-arg NEXT_PUBLIC_API_URL=https://api.intraflow.in -t intraflow-frontend . && docker rm -f intraflow-frontend && docker run -d --name intraflow-frontend --network intraflow-net --restart unless-stopped -p 127.0.0.1:3005:3000 -e NEXT_PUBLIC_API_URL=https://api.intraflow.in intraflow-frontend && docker image prune -f"
+# Fast Frontend update (build .next on host or sync .next, then restart — no docker build needed unless package.json changes)
+ssh aio-django "cd /srv/apps/intraflow && git pull origin main && cd frontend && NEXT_PUBLIC_API_URL=https://api.intraflow.in npm run build && docker restart intraflow-frontend"
+
+# Full Frontend rebuild (only when package.json or Dockerfile changes)
+ssh aio-django "cd /srv/apps/intraflow/frontend && docker build --build-arg NEXT_PUBLIC_API_URL=https://api.intraflow.in -t intraflow-frontend . && docker rm -f intraflow-frontend && docker run -d --name intraflow-frontend --network intraflow-net --restart unless-stopped -p 127.0.0.1:3005:3000 -v /srv/apps/intraflow/frontend/.next:/app/.next -e NEXT_PUBLIC_API_URL=https://api.intraflow.in intraflow-frontend && docker image prune -f"
 ```

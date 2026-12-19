@@ -1735,3 +1735,176 @@ async def delete_workspace_whatsapp_group(
     await db.commit()
     return {"deleted": True, "id": rule_id, "meta_deleted": meta_deleted}
 
+
+class OpenWASendRequest(BaseModel):
+    to: str
+    message: str
+    contact_name: str = ""
+
+
+async def _resolve_tenant_openwa_session(tenant: Tenant, db: AsyncSession) -> str:
+    ctx = dict(tenant.context or {})
+    sid = str(ctx.get("openwa_session_id") or "").strip()
+    if sid:
+        return sid
+    res = await db.execute(
+        select(WhatsAppSession)
+        .where(WhatsAppSession.tenant_id == tenant.id)
+        .order_by(WhatsAppSession.created_at.desc())
+    )
+    for row in res.scalars().all():
+        if row.session_id and not row.session_id.isdigit():
+            return row.session_id
+    return ""
+
+
+@router.post("/openwa/send")
+async def send_openwa_direct_message(
+    request: OpenWASendRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Start a new WhatsApp chat or send a 1-to-1 / group message via the tenant's OpenWA FIFO queue."""
+    import re
+    from src.database.models import Conversation, ConversationStatus, Message, User
+    from src.services.queue_service import queue_openwa_outbound
+
+    tenant_id = UUID(current_user["tenant_id"])
+    tenant = await db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    session_id = await _resolve_tenant_openwa_session(tenant, db)
+    if not session_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No OpenWA session found. Link WhatsApp QR in Settings first.")
+
+    text = (request.message or "").strip()
+    raw_to = (request.to or "").strip()
+    if not raw_to or not text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Recipient and message are required.")
+
+    if raw_to.endswith("@g.us") or raw_to.endswith("@c.us"):
+        clean_to = raw_to
+        phone_display = raw_to.split("@")[0]
+    else:
+        digits = re.sub(r"\D", "", raw_to)
+        if len(digits) == 10 and digits[0] in "6789":
+            digits = f"91{digits}"
+        if len(digits) < 8:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Enter a valid phone number.")
+        clean_to = digits
+        phone_display = digits
+
+    scoped_wa = f"{clean_to}#{str(tenant_id)[:8]}"
+    contact = (
+        await db.execute(select(User).where(User.tenant_id == tenant_id, User.whatsapp_id == scoped_wa))
+    ).scalar_one_or_none()
+    if contact is None:
+        contact = (
+            await db.execute(select(User).where(User.tenant_id == tenant_id, User.whatsapp_id == clean_to))
+        ).scalar_one_or_none()
+    if contact is None:
+        contact = User(
+            tenant_id=tenant_id,
+            whatsapp_id=scoped_wa,
+            phone_number=phone_display[:20],
+            name=(request.contact_name or phone_display)[:200],
+        )
+        db.add(contact)
+        await db.flush()
+
+    conv = (
+        await db.execute(
+            select(Conversation)
+            .where(
+                Conversation.tenant_id == tenant_id,
+                Conversation.user_id == contact.id,
+                Conversation.status == ConversationStatus.ACTIVE,
+            )
+            .order_by(Conversation.started_at.desc())
+        )
+    ).scalars().first()
+    if conv is None:
+        conv = Conversation(
+            tenant_id=tenant_id,
+            user_id=contact.id,
+            session_id=session_id,
+            status=ConversationStatus.ACTIVE,
+            message_count=0,
+            extra_metadata={"source": "openwa_direct", "tags": ["WhatsApp"]},
+        )
+        db.add(conv)
+        await db.flush()
+
+    msg = Message(
+        tenant_id=tenant_id,
+        conversation_id=conv.id,
+        message_id=f"ow-{uuid.uuid4()}",
+        direction="outbound",
+        content=text,
+        message_type="text",
+    )
+    conv.message_count = (conv.message_count or 0) + 1
+    db.add(msg)
+    await db.commit()
+    await db.refresh(conv)
+    await db.refresh(msg)
+
+    queued = await queue_openwa_outbound({
+        "session_id": session_id,
+        "to": clean_to,
+        "text": text,
+        "event_type": "direct_chat",
+    })
+    return {
+        "status": "queued" if queued else "saved",
+        "conversation_id": str(conv.id),
+        "message_id": str(msg.id),
+        "to": clean_to,
+    }
+
+
+@router.get("/openwa/chats")
+async def list_tenant_openwa_chats(
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Fetch live chats & groups from the signed-in tenant's OpenWA session."""
+    import httpx
+
+    tenant_id = UUID(current_user["tenant_id"])
+    tenant = await db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    session_id = await _resolve_tenant_openwa_session(tenant, db)
+    if not session_id:
+        return {"session_id": "", "chats": []}
+
+    client = OpenWAClient()
+    chats_out: List[Dict[str, Any]] = []
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as http:
+            ref = await client._resolve_session_ref(http, session_id)
+            resp = await http.get(f"{client.base_url}/sessions/{ref}/chats", params={"limit": 30}, headers=client.headers)
+            if resp.status_code < 400:
+                raw = resp.json()
+                items = raw.get("data") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+                for c in items:
+                    if not isinstance(c, dict):
+                        continue
+                    cid = str(c.get("id") or c.get("chatId") or "")
+                    if not cid:
+                        continue
+                    chats_out.append({
+                        "chat_id": cid,
+                        "name": str(c.get("name") or c.get("pushName") or cid.split("@")[0]),
+                        "phone": cid.split("@")[0],
+                        "is_group": cid.endswith("@g.us") or bool(c.get("isGroup")),
+                        "unread_count": int(c.get("unreadCount") or 0),
+                    })
+    except Exception as exc:
+        logger.debug("OpenWA live chats fetch skipped for %s: %s", session_id, exc)
+
+    return {"session_id": session_id, "chats": chats_out}
+

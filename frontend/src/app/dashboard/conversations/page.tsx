@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import {
   ArrowLeft, Bell, BellOff, Bot, CheckCheck, Download, FileText, Image as ImageIcon, MessageSquare,
-  Paperclip, Phone, RefreshCw, Search, Send, Sparkles, Tag, Workflow, X,
+  Paperclip, Phone, Plus, RefreshCw, Search, Send, Sparkles, Tag, Workflow, X,
 } from 'lucide-react'
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
@@ -228,7 +228,51 @@ export default function ConversationsPage() {
   const [selectedTpl, setSelectedTpl] = useState<WaTemplate | null>(null)
   const [tplParams, setTplParams] = useState<string[]>([])
   const [tplSending, setTplSending] = useState(false)
+  const [showNewChat, setShowNewChat] = useState(false)
+  const [newTo, setNewTo] = useState('')
+  const [newName, setNewName] = useState('')
+  const [newMsg, setNewMsg] = useState('')
+  const [newBusy, setNewBusy] = useState(false)
+  const [liveChats, setLiveChats] = useState<{ chat_id: string; name: string; phone: string; is_group: boolean }[]>([])
+  const [liveLoading, setLiveLoading] = useState(false)
   const bottomRef = useRef<HTMLDivElement | null>(null)
+
+  const openNewChatModal = () => {
+    setShowNewChat(true)
+    setLiveLoading(true)
+    axios
+      .get(`${API}/api/v1/whatsapp/openwa/chats`, { headers: headers() })
+      .then((res) => setLiveChats(res.data?.chats || []))
+      .catch(() => {})
+      .finally(() => setLiveLoading(false))
+  }
+
+  const sendNewOpenwaChat = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!newTo.trim() || !newMsg.trim()) return
+    setNewBusy(true)
+    setError('')
+    try {
+      const res = await axios.post(
+        `${API}/api/v1/whatsapp/openwa/send`,
+        { to: newTo.trim(), contact_name: newName.trim(), message: newMsg.trim() },
+        { headers: headers() },
+      )
+      setShowNewChat(false)
+      setNewTo('')
+      setNewName('')
+      setNewMsg('')
+      setNotice('Message queued for OpenWA delivery.')
+      await loadList(res.data?.conversation_id)
+      if (res.data?.conversation_id) {
+        await openConversation(res.data.conversation_id)
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not send message.')
+    } finally {
+      setNewBusy(false)
+    }
+  }
 
   const headers = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` })
   const digits = (value: string) => value.replace(/\D/g, '')
@@ -542,14 +586,103 @@ export default function ConversationsPage() {
         </div>
       )}
 
+      {showNewChat && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form onSubmit={sendNewOpenwaChat} className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">New WhatsApp Chat (OpenWA)</h3>
+              <button type="button" onClick={() => setShowNewChat(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {liveLoading ? (
+              <p className="text-xs text-slate-500">Syncing live OpenWA contacts &amp; groups…</p>
+            ) : liveChats.length > 0 && (
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+                  Quick pick from linked WhatsApp
+                </p>
+                <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1.5">
+                  {liveChats.slice(0, 12).map((c) => (
+                    <button
+                      key={c.chat_id}
+                      type="button"
+                      onClick={() => { setNewTo(c.chat_id); setNewName(c.name) }}
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 hover:border-[#00a884] hover:bg-emerald-50"
+                    >
+                      {c.is_group ? '👥 ' : ''}{c.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <input
+                type="text"
+                required
+                value={newTo}
+                onChange={(e) => setNewTo(e.target.value)}
+                placeholder="Phone number (e.g. 919009747829) or group JID"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#00a884]"
+              />
+              <input
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Contact name (optional)"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#00a884]"
+              />
+              <textarea
+                required
+                rows={3}
+                value={newMsg}
+                onChange={(e) => setNewMsg(e.target.value)}
+                placeholder="Type your WhatsApp message…"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#00a884]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowNewChat(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={newBusy}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#00a884] px-4 py-2 text-xs font-semibold text-white hover:bg-[#008f6f] disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {newBusy ? 'Queueing…' : 'Send via OpenWA'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {loading ? (
         <div className="flex-1 flex items-center justify-center text-slate-600">Loading WhatsApp inbox…</div>
       ) : rows.length === 0 ? (
         <div className="flex-1 flex items-center justify-center p-8">
-          <div className="bg-white rounded-2xl border shadow-sm p-8 text-center max-w-md">
-            <MessageSquare className="h-12 w-12 text-[#00a884] mx-auto mb-3" />
-            <h2 className="text-lg font-semibold text-slate-900">No WhatsApp chats yet</h2>
-            <p className="text-slate-600 mt-1 text-sm">Send a WhatsApp message or run a workflow test and the chat will appear here live.</p>
+          <div className="bg-white rounded-2xl border shadow-sm p-8 text-center max-w-md space-y-4">
+            <MessageSquare className="h-12 w-12 text-[#00a884] mx-auto" />
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">No WhatsApp chats yet</h2>
+              <p className="text-slate-600 mt-1 text-sm">Start a new chat or sync contacts from your linked OpenWA phone.</p>
+            </div>
+            <button
+              type="button"
+              onClick={openNewChatModal}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#00a884] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#008f6f]"
+            >
+              <Plus className="h-4 w-4" />
+              New WhatsApp Chat
+            </button>
           </div>
         </div>
       ) : (
@@ -578,6 +711,14 @@ export default function ConversationsPage() {
                 </div>
               </div>
               <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={openNewChatModal}
+                  title="New WhatsApp chat"
+                  className="p-2 rounded-full hover:bg-slate-200/70 text-[#00a884]"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
                 <button
                   type="button"
                   onClick={toggleNotifications}

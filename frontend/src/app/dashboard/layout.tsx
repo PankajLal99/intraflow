@@ -23,6 +23,7 @@ export default function DashboardLayout({
   const [user, setUser] = useState<any>(null)
   const [tenant, setTenant] = useState<any>(null)
   const [impersonating, setImpersonating] = useState(false)
+  const [waConnected, setWaConnected] = useState<boolean | null>(null)
 
   useEffect(() => {
     const token = localStorage.getItem('token')
@@ -68,6 +69,17 @@ export default function DashboardLayout({
       .catch((error) => {
         if (error?.response?.status === 401) router.push('/login')
       })
+
+    axios
+      .get(`${API}/api/v1/whatsapp/sessions`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : []
+        const openwaRows = list.filter((s: any) => !/^\d+$/.test(String(s.session_id || '')))
+        setWaConnected(openwaRows.some((s: any) => s.status === 'connected'))
+      })
+      .catch(() => {})
   }, [router])
 
   const exitWorkspace = () => {
@@ -95,9 +107,9 @@ export default function DashboardLayout({
 
   const navigation = [
     { name: 'Dashboard', href: '/dashboard', icon: Home },
+    { name: 'WhatsApp Chats', href: '/dashboard/conversations', icon: MessageSquare },
     { name: 'OpenWA QR', href: '/dashboard/settings#openwa-qr', icon: MessageCircle },
     { name: 'Groups', href: '/dashboard/groups', icon: Share2 },
-    { name: 'Conversations', href: '/dashboard/conversations', icon: MessageSquare },
     { name: 'Settings', href: '/dashboard/settings', icon: Settings },
   ]
 
@@ -198,6 +210,19 @@ export default function DashboardLayout({
           </button>
           <div className="flex-1" />
           <div className="flex items-center gap-2.5">
+            {waConnected !== null && (
+              <Link
+                href="/dashboard/settings#openwa-qr"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                  waConnected
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                <span className={`h-2 w-2 rounded-full ${waConnected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`} />
+                {waConnected ? 'WhatsApp Connected' : 'Link WhatsApp QR'}
+              </Link>
+            )}
             <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600">
               {planLabel(tenant)} Plan
             </span>
