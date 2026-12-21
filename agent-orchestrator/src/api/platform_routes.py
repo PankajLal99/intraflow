@@ -483,3 +483,57 @@ async def platform_openwa_session_logout(
         row.qr_code = None
         await db.commit()
     return {"session_id": session_id, "status": "disconnected"}
+
+
+@router.get("/pricing")
+async def platform_all_tenants_pricing(
+    days: int = 30,
+    _: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Usage-based OpenWA + AI pricing summary across all tenants (Platform Admin)."""
+    from src.api.analytics_routes import _to_usd, build_tenant_pricing_report, get_pricing_model
+
+    tenants = list((await db.execute(select(Tenant).order_by(Tenant.created_at.desc()))).scalars().all())
+    tenant_reports = []
+    grand = {
+        "total_messages": 0,
+        "outbound_messages": 0,
+        "inbound_messages": 0,
+        "distinct_targets": 0,
+        "ai_workflow_runs": 0,
+        "openwa_inr": 0.0,
+        "ai_inr": 0.0,
+        "total_inr": 0.0,
+        "meta_equivalent_inr": 0.0,
+        "savings_inr": 0.0,
+    }
+    for t in tenants:
+        rep = await build_tenant_pricing_report(db, t.id, days=days)
+        s = rep["summary"]
+        for k in ("total_messages", "outbound_messages", "inbound_messages", "distinct_targets", "ai_workflow_runs"):
+            grand[k] += s[k]
+        for k in ("openwa_inr", "ai_inr", "total_inr", "meta_equivalent_inr", "savings_inr"):
+            grand[k] = round(grand[k] + s[k], 2)
+        tenant_reports.append(
+            {
+                "tenant_id": str(t.id),
+                "name": t.name,
+                "slug": t.slug,
+                "status": _enum_value(t.status),
+                **rep,
+            }
+        )
+
+    grand["openwa_usd"] = _to_usd(grand["openwa_inr"])
+    grand["ai_usd"] = _to_usd(grand["ai_inr"])
+    grand["total_usd"] = _to_usd(grand["total_inr"])
+    grand["meta_equivalent_usd"] = _to_usd(grand["meta_equivalent_inr"])
+    grand["savings_usd"] = _to_usd(grand["savings_inr"])
+
+    return {
+        "days": max(1, min(int(days or 30), 90)),
+        "pricing_model": get_pricing_model(),
+        "grand_summary": grand,
+        "tenants": tenant_reports,
+    }

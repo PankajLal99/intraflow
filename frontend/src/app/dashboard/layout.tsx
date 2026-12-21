@@ -6,7 +6,7 @@ import Link from 'next/link'
 import axios from 'axios'
 import { 
   MessageCircle, Home, Workflow, BarChart3, Settings, 
-  Users, MessageSquare, LogOut, Menu, X, Bot, FileText, Sparkles, Share2
+  Users, MessageSquare, LogOut, Menu, X, Bot, FileText, Sparkles, Share2, DollarSign
 } from 'lucide-react'
 import { planLabel } from '@/lib/workspace'
 
@@ -110,6 +110,7 @@ export default function DashboardLayout({
     { name: 'WhatsApp Chats', href: '/dashboard/conversations', icon: MessageSquare },
     { name: 'OpenWA QR', href: '/dashboard/settings#openwa-qr', icon: MessageCircle },
     { name: 'Groups', href: '/dashboard/groups', icon: Share2 },
+    { name: 'Usage & Pricing', href: '/dashboard/pricing', icon: DollarSign },
     { name: 'Settings', href: '/dashboard/settings', icon: Settings },
   ]
 

@@ -400,3 +400,234 @@ async def resolve_flagged_conversation(
         "conversation_id": str(conv.id),
         "resolution_note": meta["resolution_note"],
     }
+
+
+OPENWA_MSG_INR = 0.05
+AI_RUN_INR = 0.15
+META_UTILITY_INR = 0.1150
+META_MARKETING_INR = 0.8631
+USD_INR_RATE = 85.0
+
+
+def _to_usd(inr: float) -> float:
+    return round(inr / USD_INR_RATE, 4)
+
+
+def get_pricing_model() -> dict:
+    return {
+        "provider": "OpenWA + IntraFlow AI",
+        "billing_basis": "Purely usage-based (OpenWA messages + AI workflow runs; no fixed monthly plan)",
+        "openwa_per_msg_inr": OPENWA_MSG_INR,
+        "openwa_per_msg_usd": _to_usd(OPENWA_MSG_INR),
+        "ai_run_inr": AI_RUN_INR,
+        "ai_run_usd": _to_usd(AI_RUN_INR),
+        "meta_utility_inr": META_UTILITY_INR,
+        "meta_utility_usd": _to_usd(META_UTILITY_INR),
+        "meta_marketing_inr": META_MARKETING_INR,
+        "meta_marketing_usd": _to_usd(META_MARKETING_INR),
+        "usd_inr_rate": USD_INR_RATE,
+        "meta_pricing_url": "https://developers.facebook.com/docs/whatsapp/pricing",
+        "openwa_capabilities": [
+            "OpenWA runs on your paired WhatsApp number (text, images, PDFs/documents, polls, group messages) with zero Meta Cloud API per-message fees.",
+            "Meta-approved WABA templates are NOT used in OpenWA; OpenWA uses local variable templates and full 2-way AI workflows (no 24-hour Meta session lock).",
+            "AI Workflows & Replies (LangGraph + Parent Guard + MCP tools) can be enabled on any chat or group.",
+        ],
+    }
+
+
+async def build_tenant_pricing_report(
+    db: AsyncSession,
+    tenant_id: UUID,
+    days: int = 30,
+) -> dict:
+    """Compute day-by-day and per-group/message OpenWA + AI usage pricing in INR & USD."""
+    safe_days = max(1, min(int(days or 30), 90))
+    since = datetime.utcnow() - timedelta(days=safe_days - 1)
+    since_day = since.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    msg_rows = (
+        await db.execute(
+            select(
+                Message.created_at,
+                Message.direction,
+                Message.extra_metadata,
+                User.name,
+                User.whatsapp_id,
+                Conversation.id,
+            )
+            .join(Conversation, Conversation.id == Message.conversation_id)
+            .join(User, User.id == Conversation.user_id)
+            .where(Message.tenant_id == tenant_id, Message.created_at >= since_day)
+            .order_by(Message.created_at.desc())
+        )
+    ).all()
+
+    exec_rows = (
+        await db.execute(
+            select(WorkflowExecution.started_at)
+            .where(WorkflowExecution.tenant_id == tenant_id, WorkflowExecution.started_at >= since_day)
+        )
+    ).all()
+
+    ai_by_day: dict[str, int] = {}
+    for (started_at,) in exec_rows:
+        if started_at:
+            d = started_at.date().isoformat()
+            ai_by_day[d] = ai_by_day.get(d, 0) + 1
+
+    days_map: dict[str, dict] = {}
+    all_targets: set[str] = set()
+
+    for created_at, direction, meta, contact_name, wa_id, conv_id in msg_rows:
+        if not created_at:
+            continue
+        day_str = created_at.date().isoformat()
+        target = (contact_name or wa_id or "WhatsApp Target").strip()
+        target_key = str(conv_id)
+        all_targets.add(target_key)
+
+        m_meta = meta if isinstance(meta, dict) else {}
+        ev_type = str(m_meta.get("event_type") or ("inbound_reply" if direction == "inbound" else "direct_chat")).strip()
+
+        day_bucket = days_map.setdefault(
+            day_str,
+            {
+                "date": day_str,
+                "total_messages": 0,
+                "outbound_messages": 0,
+                "inbound_messages": 0,
+                "targets": set(),
+                "groups": {},
+            },
+        )
+        day_bucket["total_messages"] += 1
+        if direction == "inbound":
+            day_bucket["inbound_messages"] += 1
+        else:
+            day_bucket["outbound_messages"] += 1
+        day_bucket["targets"].add(target_key)
+
+        g_key = (target, wa_id or "", ev_type, direction or "outbound")
+        g_bucket = day_bucket["groups"].setdefault(
+            g_key,
+            {
+                "target": target,
+                "whatsapp_id": (wa_id or "").split("#")[0],
+                "event_type": ev_type,
+                "direction": direction or "outbound",
+                "count": 0,
+            },
+        )
+        g_bucket["count"] += 1
+
+    for d_str, ai_cnt in ai_by_day.items():
+        if d_str not in days_map:
+            days_map[d_str] = {
+                "date": d_str,
+                "total_messages": 0,
+                "outbound_messages": 0,
+                "inbound_messages": 0,
+                "targets": set(),
+                "groups": {},
+            }
+
+    daily: list[dict] = []
+    tot_msgs = 0
+    tot_out = 0
+    tot_in = 0
+    tot_ai = 0
+
+    for d_str in sorted(days_map.keys(), reverse=True):
+        b = days_map[d_str]
+        ai_runs = ai_by_day.get(d_str, 0)
+        # Bill OpenWA outbound messages + AI workflow runs
+        openwa_inr = round(b["outbound_messages"] * OPENWA_MSG_INR, 2)
+        ai_inr = round(ai_runs * AI_RUN_INR, 2)
+        total_inr = round(openwa_inr + ai_inr, 2)
+        meta_inr = round(b["outbound_messages"] * META_UTILITY_INR, 2)
+        savings_inr = round(max(0.0, meta_inr - openwa_inr), 2)
+
+        breakdown = []
+        for g in sorted(b["groups"].values(), key=lambda x: (-x["count"], x["target"])):
+            billable = g["count"] if g["direction"] != "inbound" else 0
+            g_inr = round(billable * OPENWA_MSG_INR, 2)
+            g_meta_inr = round(billable * META_UTILITY_INR, 2)
+            breakdown.append(
+                {
+                    **g,
+                    "total_inr": g_inr,
+                    "total_usd": _to_usd(g_inr),
+                    "meta_equivalent_inr": g_meta_inr,
+                    "meta_equivalent_usd": _to_usd(g_meta_inr),
+                }
+            )
+
+        tot_msgs += b["total_messages"]
+        tot_out += b["outbound_messages"]
+        tot_in += b["inbound_messages"]
+        tot_ai += ai_runs
+
+        daily.append(
+            {
+                "date": d_str,
+                "total_messages": b["total_messages"],
+                "outbound_messages": b["outbound_messages"],
+                "inbound_messages": b["inbound_messages"],
+                "distinct_targets": len(b["targets"]),
+                "ai_workflow_runs": ai_runs,
+                "openwa_inr": openwa_inr,
+                "openwa_usd": _to_usd(openwa_inr),
+                "ai_inr": ai_inr,
+                "ai_usd": _to_usd(ai_inr),
+                "total_inr": total_inr,
+                "total_usd": _to_usd(total_inr),
+                "meta_equivalent_inr": meta_inr,
+                "meta_equivalent_usd": _to_usd(meta_inr),
+                "savings_inr": savings_inr,
+                "savings_usd": _to_usd(savings_inr),
+                "breakdown": breakdown,
+            }
+        )
+
+    sum_openwa_inr = round(tot_out * OPENWA_MSG_INR, 2)
+    sum_ai_inr = round(tot_ai * AI_RUN_INR, 2)
+    sum_total_inr = round(sum_openwa_inr + sum_ai_inr, 2)
+    sum_meta_inr = round(tot_out * META_UTILITY_INR, 2)
+    sum_savings_inr = round(max(0.0, sum_meta_inr - sum_openwa_inr), 2)
+
+    return {
+        "days": safe_days,
+        "summary": {
+            "total_messages": tot_msgs,
+            "outbound_messages": tot_out,
+            "inbound_messages": tot_in,
+            "distinct_targets": len(all_targets),
+            "ai_workflow_runs": tot_ai,
+            "openwa_inr": sum_openwa_inr,
+            "openwa_usd": _to_usd(sum_openwa_inr),
+            "ai_inr": sum_ai_inr,
+            "ai_usd": _to_usd(sum_ai_inr),
+            "total_inr": sum_total_inr,
+            "total_usd": _to_usd(sum_total_inr),
+            "meta_equivalent_inr": sum_meta_inr,
+            "meta_equivalent_usd": _to_usd(sum_meta_inr),
+            "savings_inr": sum_savings_inr,
+            "savings_usd": _to_usd(sum_savings_inr),
+        },
+        "daily": daily,
+    }
+
+
+@router.get("/pricing")
+async def workspace_pricing_usage(
+    days: int = 30,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Usage-based OpenWA + AI Workflow pricing breakdown for the current tenant (INR & USD)."""
+    tenant_id = UUID(current_user["tenant_id"])
+    report = await build_tenant_pricing_report(db, tenant_id, days=days)
+    return {
+        "pricing_model": get_pricing_model(),
+        **report,
+    }
