@@ -402,7 +402,9 @@ async def resolve_flagged_conversation(
     }
 
 
-OPENWA_MSG_INR = 0.10
+OPENWA_MSG_INR = 0.30  # Bundled client rate (Gateway + Cloud Server + Media rendering; 2 groups = 60 paisa)
+INTERNAL_GATEWAY_MSG_INR = 0.05
+INTERNAL_SERVER_MSG_INR = 0.05
 AI_RUN_INR = 0.30
 META_UTILITY_INR = 0.1150
 META_MARKETING_INR = 0.8631
@@ -540,18 +542,18 @@ async def build_tenant_pricing_report(
     for d_str in sorted(days_map.keys(), reverse=True):
         b = days_map[d_str]
         ai_runs = ai_by_day.get(d_str, 0)
-        # Bill OpenWA outbound messages + AI workflow runs
         openwa_inr = round(b["outbound_messages"] * OPENWA_MSG_INR, 2)
         ai_inr = round(ai_runs * AI_RUN_INR, 2)
         total_inr = round(openwa_inr + ai_inr, 2)
-        meta_inr = round(b["outbound_messages"] * META_UTILITY_INR, 2)
+        meta_inr = round(b["outbound_messages"] * META_MARKETING_INR, 2)
         savings_inr = round(max(0.0, meta_inr - openwa_inr), 2)
+        internal_cost_inr = round(b["outbound_messages"] * (INTERNAL_GATEWAY_MSG_INR + INTERNAL_SERVER_MSG_INR), 2)
 
         breakdown = []
         for g in sorted(b["groups"].values(), key=lambda x: (-x["count"], x["target"])):
             billable = g["count"] if g["direction"] != "inbound" else 0
             g_inr = round(billable * OPENWA_MSG_INR, 2)
-            g_meta_inr = round(billable * META_UTILITY_INR, 2)
+            g_meta_inr = round(billable * META_MARKETING_INR, 2)
             breakdown.append(
                 {
                     **g,
@@ -585,6 +587,8 @@ async def build_tenant_pricing_report(
                 "meta_equivalent_usd": _to_usd(meta_inr),
                 "savings_inr": savings_inr,
                 "savings_usd": _to_usd(savings_inr),
+                "internal_cost_inr": internal_cost_inr,
+                "net_margin_inr": round(total_inr - internal_cost_inr, 2),
                 "breakdown": breakdown,
             }
         )

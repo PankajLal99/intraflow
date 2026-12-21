@@ -70,11 +70,11 @@ export default function LandingPage() {
     {
       name: 'WhatsApp Messaging',
       slug: 'payg-messaging',
-      price: '₹0.10',
-      period: '/ message ($0.0012)',
-      description: 'Purely usage-based — zero fixed monthly fee',
+      price: '₹0.30',
+      period: '/ message ($0.0035)',
+      description: 'Includes WhatsApp Gateway + Cloud Server — zero fixed fee',
       features: [
-        'Compare: Meta Utility ₹0.1150 / msg',
+        'Compare: Meta Marketing ₹0.8631 / msg',
         'Text, images, PDFs & group broadcasts',
         'Runs on your paired WhatsApp number',
         'Flexible local templates (no 24h lock)',
@@ -88,7 +88,7 @@ export default function LandingPage() {
       slug: 'ai-workflows',
       price: '₹0.30',
       period: '/ AI run ($0.0035)',
-      description: '2-way AI automation + ₹0.10/msg delivery',
+      description: '2-way AI automation + ₹0.30/msg cloud delivery',
       features: [
         'Everything in WhatsApp Messaging',
         '2-way AI customer & group replies',
@@ -465,7 +465,7 @@ export default function LandingPage() {
                   <p className="text-gray-600 mb-4">{plan.description}</p>
                   <div className="flex items-baseline justify-center">
                     <span className="text-5xl font-bold text-gray-900">{plan.price}</span>
-                    <span className="text-gray-600 ml-2">{plan.period}</span>
+                    <span className="text-gray-600 ml-2">{plan.period}{plan.price !== 'Custom' ? '*' : ''}</span>
                   </div>
                 </div>
 
@@ -491,6 +491,9 @@ export default function LandingPage() {
               </div>
             ))}
           </div>
+          <p className="text-center text-xs text-gray-500 mt-8">
+            * Rates include WhatsApp gateway delivery, cloud server hosting, and automated bill/ledger media rendering.
+          </p>
         </div>
       </section>
 
