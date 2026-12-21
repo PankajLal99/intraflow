@@ -89,7 +89,7 @@ interface LiveTelemetry {
 }
 
 const PIPELINE_STAGES = [
-  { id: 'gateway', label: 'WhatsApp Gateway', sub: 'Meta / OpenWA' },
+  { id: 'gateway', label: 'WhatsApp Gateway', sub: 'Cloud / Web' },
   { id: 'queue', label: 'Redis Queue', sub: 'Async Worker' },
   { id: 'parent', label: 'Parent Agent', sub: 'Safety & Scope' },
   { id: 'router', label: 'AI Flow Router', sub: 'Multi-Flow Match' },
@@ -298,7 +298,7 @@ export default function AnalyticsPage() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-600">OpenWA</span>
+                  <span className="text-slate-600">WhatsApp Web</span>
                   <span className={`font-semibold ${live?.gateways.openwa_configured ? 'text-emerald-600' : 'text-slate-400'}`}>
                     {live?.gateways.openwa_configured ? 'READY' : 'OFF'}
                   </span>

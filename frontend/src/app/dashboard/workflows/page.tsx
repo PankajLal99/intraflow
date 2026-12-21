@@ -576,7 +576,7 @@ export default function WorkflowsPage() {
               disabled={sessionBusy}
               className="w-full min-h-10 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-sm font-medium text-slate-800 disabled:opacity-50"
             >
-              {sessionBusy ? 'Connecting…' : sessions.length > 0 ? 'Add another session' : 'Connect OpenWA session'}
+              {sessionBusy ? 'Connecting…' : sessions.length > 0 ? 'Add another session' : 'Connect WhatsApp session'}
             </button>
           </div>
         </div>

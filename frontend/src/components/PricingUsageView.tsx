@@ -160,7 +160,7 @@ function DailyTable({ daily }: { daily: DailyRow[] }) {
                               <th className="px-3 py-2">Event Type</th>
                               <th className="px-3 py-2">Direction</th>
                               <th className="px-3 py-2 text-right">Count</th>
-                              <th className="px-3 py-2 text-right">OpenWA Charge (INR / USD)</th>
+                              <th className="px-3 py-2 text-right">Message Charge (INR / USD)</th>
                               <th className="px-3 py-2 text-right">Meta Ref.</th>
                             </tr>
                           </thead>
@@ -258,7 +258,7 @@ export default function PricingUsageView({
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="rounded-lg bg-white p-3 border border-emerald-100">
-            <div className="text-gray-500">IntraFlow OpenWA Message</div>
+            <div className="text-gray-500">IntraFlow WhatsApp Message</div>
             <div className="text-base font-bold text-emerald-700 mt-0.5">
               {fmtInr(pricingModel.openwa_per_msg_inr)} <span className="text-xs font-normal text-gray-500">/ {fmtUsd(pricingModel.openwa_per_msg_usd)}</span>
             </div>
@@ -307,7 +307,7 @@ export default function PricingUsageView({
           </div>
         </div>
         <div className="rounded-xl border border-emerald-200 bg-white p-4 shadow-sm">
-          <div className="text-xs text-gray-500">IntraFlow OpenWA + AI Charge</div>
+          <div className="text-xs text-gray-500">IntraFlow Message + AI Charge</div>
           <div className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">{fmtInr(summary.total_inr)}</div>
           <div className="text-xs text-gray-500 mt-0.5 tabular-nums">{fmtUsd(summary.total_usd)} USD (1 USD = ₹{pricingModel.usd_inr_rate})</div>
         </div>

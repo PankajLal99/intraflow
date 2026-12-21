@@ -39,7 +39,7 @@ interface Analytics {
 const QA_STEPS = [
   {
     id: 'qr_scan',
-    title: '1. Open OpenWA QR & Scan on Phone',
+    title: '1. Open WhatsApp QR & Scan on Phone',
     detail:
       'Open Settings → WhatsApp QR Pairing, click "Show QR Code", and scan it from WhatsApp Business → Linked Devices → Link a Device.',
     href: '/dashboard/settings#openwa-qr',

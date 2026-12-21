@@ -590,14 +590,14 @@ export default function ConversationsPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <form onSubmit={sendNewOpenwaChat} className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">New WhatsApp Chat (OpenWA)</h3>
+              <h3 className="text-base font-bold text-slate-900">New WhatsApp Chat</h3>
               <button type="button" onClick={() => setShowNewChat(false)} className="text-slate-400 hover:text-slate-600">
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             {liveLoading ? (
-              <p className="text-xs text-slate-500">Syncing live OpenWA contacts &amp; groups…</p>
+              <p className="text-xs text-slate-500">Syncing live WhatsApp contacts &amp; groups…</p>
             ) : liveChats.length > 0 && (
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
@@ -673,7 +673,7 @@ export default function ConversationsPage() {
             <MessageSquare className="h-12 w-12 text-[#00a884] mx-auto" />
             <div>
               <h2 className="text-lg font-semibold text-slate-900">No WhatsApp chats yet</h2>
-              <p className="text-slate-600 mt-1 text-sm">Start a new chat or sync contacts from your linked OpenWA phone.</p>
+              <p className="text-slate-600 mt-1 text-sm">Start a new chat or sync contacts from your linked WhatsApp phone.</p>
             </div>
             <button
               type="button"

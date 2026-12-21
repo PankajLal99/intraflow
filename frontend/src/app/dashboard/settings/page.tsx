@@ -244,7 +244,7 @@ export default function SettingsPage() {
       })
       if (updated.note) setOpenwaNote(updated.note)
     } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Could not fetch OpenWA QR code.')
+      setError(err?.response?.data?.detail || 'Could not fetch WhatsApp QR code.')
     } finally {
       setOpenwaBusy(false)
     }
@@ -282,7 +282,7 @@ export default function SettingsPage() {
       setOpenwaSessions((prev) => [created, ...prev])
       await fetchOpenwaQr(created.session_id)
     } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Could not create OpenWA session.')
+      setError(err?.response?.data?.detail || 'Could not create WhatsApp session.')
       setOpenwaBusy(false)
     }
   }
@@ -531,7 +531,7 @@ export default function SettingsPage() {
               <div>
                 <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <MessageCircle className="h-4 w-4 text-emerald-600" />
-                  WhatsApp QR Pairing (OpenWA)
+                  WhatsApp QR Pairing
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500">
                   Link your WhatsApp / WhatsApp Business phone by scanning the QR code under <strong>Linked Devices → Link a Device</strong>.

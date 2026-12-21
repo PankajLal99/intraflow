@@ -415,8 +415,8 @@ def _to_usd(inr: float) -> float:
 
 def get_pricing_model() -> dict:
     return {
-        "provider": "OpenWA + IntraFlow AI",
-        "billing_basis": "Purely usage-based (OpenWA messages + AI workflow runs; no fixed monthly plan)",
+        "provider": "IntraFlow WhatsApp + AI",
+        "billing_basis": "Purely usage-based (WhatsApp messages + AI workflow runs; no fixed monthly plan)",
         "openwa_per_msg_inr": OPENWA_MSG_INR,
         "openwa_per_msg_usd": _to_usd(OPENWA_MSG_INR),
         "ai_run_inr": AI_RUN_INR,
@@ -428,8 +428,8 @@ def get_pricing_model() -> dict:
         "usd_inr_rate": USD_INR_RATE,
         "meta_pricing_url": "https://developers.facebook.com/docs/whatsapp/pricing",
         "openwa_capabilities": [
-            "OpenWA runs on your paired WhatsApp number (text, images, PDFs/documents, polls, group messages) with zero Meta Cloud API per-message fees.",
-            "Meta-approved WABA templates are NOT used in OpenWA; OpenWA uses local variable templates and full 2-way AI workflows (no 24-hour Meta session lock).",
+            "Runs directly on your paired WhatsApp number (text, images, PDFs/documents, polls, group messages) with zero Meta Cloud API per-message fees.",
+            "Uses flexible local variable templates and full 2-way AI workflows — no Meta template approval delays and no 24-hour session lock.",
             "AI Workflows & Replies (LangGraph + Parent Guard + MCP tools) can be enabled on any chat or group.",
         ],
     }

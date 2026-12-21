@@ -40,7 +40,7 @@ export default function TenantPricingPage() {
   return (
     <PricingUsageView
       title="Usage & Pricing"
-      subtitle="Purely usage-based OpenWA & AI Workflow charges (no fixed monthly plan)."
+      subtitle="Purely usage-based WhatsApp & AI Workflow charges (no fixed monthly plan)."
       pricingModel={data.pricing_model}
       summary={data.summary}
       daily={data.daily}
