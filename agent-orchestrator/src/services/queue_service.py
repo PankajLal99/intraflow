@@ -1091,7 +1091,7 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
         message_queue_counter.labels(status="openwa_outbound_rate_capped").inc()
         return False
 
-    text = await rephrase_openwa_text(str(job.get("text") or ""), str(job.get("event_type") or ""))
+    text = "" if image_base64 else await rephrase_openwa_text(str(job.get("text") or ""), str(job.get("event_type") or ""))
 
     openwa = OpenWAClient()
     if not to and invite_link and "chat.whatsapp.com" in invite_link:
@@ -1113,7 +1113,7 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
             to=to,
             image_base64=image_base64,
             filename=image_filename,
-            caption=text,
+            caption="",
         )
     else:
         await openwa.send_text_message(session_id=session_id, to=to, text=text)
