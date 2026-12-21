@@ -50,6 +50,17 @@ export default function PrivacyPolicyPage() {
           </a>.
         </p>
       </section>
+      <section id="honest-pricing" className="space-y-2">
+        <h2 className="text-lg font-semibold text-slate-900">5. Honest Pricing &amp; Usage Allocation</h2>
+        <p className="text-sm text-slate-600">
+          IntraFlow operates on a strictly usage-based model with no fixed monthly subscriptions. Each usage charge is transparently allocated across:
+        </p>
+        <ul className="list-disc pl-5 space-y-1 text-sm text-slate-600">
+          <li><strong>~35% WhatsApp Gateway &amp; Message Delivery</strong>: Dedicated WhatsApp session routing, media/PDF delivery, and queue reliability.</li>
+          <li><strong>~35% Cloud Server, Rendering &amp; Infrastructure</strong>: Always-on servers, automated bill/ledger rendering, databases, and backups.</li>
+          <li><strong>~30% Platform Engineering &amp; Support</strong>: Security updates, AI workflow orchestration, monitoring, and support.</li>
+        </ul>
+      </section>
     </LegalShell>
   )
 }

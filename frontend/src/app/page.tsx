@@ -492,7 +492,10 @@ export default function LandingPage() {
             ))}
           </div>
           <p className="text-center text-xs text-gray-500 mt-8">
-            * Rates include WhatsApp gateway delivery, cloud server hosting, and automated bill/ledger media rendering.
+            * Honest Pricing Policy: Usage rates include ~35% WhatsApp gateway delivery, ~35% cloud server &amp; rendering, and ~30% platform engineering &amp; support.{' '}
+            <Link href="/privacy-policy#honest-pricing" className="underline hover:text-gray-700">
+              View policy
+            </Link>
           </p>
         </div>
       </section>

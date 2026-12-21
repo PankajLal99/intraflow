@@ -384,6 +384,13 @@ export default function PricingUsageView({
           <DailyTable daily={daily || []} />
         </div>
       )}
+
+      <p className="text-xs text-gray-500 pt-2">
+        Honest Pricing Policy: Usage charges cover ~35% WhatsApp gateway delivery, ~35% cloud server &amp; media infrastructure, and ~30% platform engineering &amp; support — with zero fixed monthly fees.{' '}
+        <a href="/privacy-policy#honest-pricing" className="underline hover:text-gray-700">
+          Learn more
+        </a>
+      </p>
     </div>
   )
 }
