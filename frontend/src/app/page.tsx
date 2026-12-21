@@ -68,54 +68,50 @@ export default function LandingPage() {
 
   const pricing = [
     {
-      name: 'Starter',
-      slug: 'starter',
-      price: '$49',
-      period: '/month',
-      description: 'Perfect for small businesses',
+      name: 'WhatsApp Messaging',
+      slug: 'payg-messaging',
+      price: '₹0.05',
+      period: '/ message ($0.0006)',
+      description: 'Purely usage-based — zero fixed monthly fee',
       features: [
-        '5,000 messages/month',
-        '2 workflows',
-        'Basic AI agents',
-        'Email support',
-        'Standard integrations'
+        'Compare: Meta Utility ₹0.1150 / msg',
+        'Text, images, PDFs & group broadcasts',
+        'Runs on your paired WhatsApp number',
+        'Flexible local templates (no 24h lock)',
+        'Day-by-day & per-group usage breakdown'
       ],
-      cta: 'Start Free Trial',
+      cta: 'Start Free',
       popular: false
     },
     {
-      name: 'Professional',
-      slug: 'professional',
-      price: '$199',
-      period: '/month',
-      description: 'For growing companies',
+      name: 'AI Workflows & Replies',
+      slug: 'ai-workflows',
+      price: '₹0.15',
+      period: '/ AI run ($0.0018)',
+      description: '2-way AI automation + ₹0.05/msg delivery',
       features: [
-        '50,000 messages/month',
-        'Unlimited workflows',
-        'Advanced AI agents',
-        'Priority support',
-        'Custom integrations',
-        'Analytics dashboard',
-        'Multi-language support'
+        'Everything in WhatsApp Messaging',
+        '2-way AI customer & group replies',
+        'Automated bills, ledgers & attendance alerts',
+        'Built-in Parent Guard & MCP tool actions',
+        'Live usage & savings tracker (INR & USD)',
+        'No fixed monthly subscription'
       ],
       cta: 'Get Started',
       popular: true
     },
     {
-      name: 'Enterprise',
+      name: 'Enterprise Volume',
       slug: 'enterprise',
       price: 'Custom',
       period: '',
-      description: 'For large organizations',
+      description: 'High-volume teams & custom AI',
       features: [
-        'Unlimited messages',
-        'Unlimited workflows',
-        'Custom AI training',
-        'Dedicated support',
-        'SLA guarantee',
-        'Advanced security',
-        'White-label option',
-        'API access'
+        'Discounted per-message & AI volume rates',
+        'Multi-number WhatsApp sessions',
+        'Custom AI workflow training',
+        'Dedicated support & SLA guarantee',
+        'White-label option & API access'
       ],
       cta: 'Contact Sales',
       popular: false
@@ -441,10 +437,10 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4">
           <div className="text-center mb-16">
             <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4">
-              Simple, Transparent Pricing
+              Usage-Based Pricing in INR &amp; USD
             </h2>
             <p className="text-xl text-gray-600">
-              Choose the plan that fits your business needs
+              No fixed monthly plans — pay only for messages sent and AI workflows run
             </p>
           </div>
 
