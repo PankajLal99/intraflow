@@ -260,10 +260,11 @@ class OpenWAClient:
         caption: str = "",
     ) -> Dict[str, Any]:
         """Send a base64 PNG/image via OpenWA."""
-        data_uri = image_base64 if image_base64.startswith("data:") else f"data:image/png;base64,{image_base64}"
+        raw_b64 = image_base64.split(",", 1)[1] if image_base64.startswith("data:") and "," in image_base64 else image_base64
         payload = {
             "chatId": format_openwa_chat_id(to),
-            "file": data_uri,
+            "base64": raw_b64,
+            "mimetype": "image/png",
             "filename": filename or "image.png",
             "caption": caption or "",
         }

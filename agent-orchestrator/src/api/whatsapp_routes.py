@@ -1137,23 +1137,23 @@ async def dispatch_whatsapp_group_event(
                 queued_targets.append(resolved_group_target or inv_link)
             else:
                 queue_errors.append("group: Redis queue unavailable")
-
-        import random
-        shuffled_phones = list(member_phones)
-        random.shuffle(shuffled_phones)
-        for ph in shuffled_phones:
-            ok = await queue_openwa_outbound({
-                "session_id": openwa_session_id,
-                "to": ph,
-                "text": request.message,
-                "image_base64": request.image_base64 or "",
-                "image_filename": request.image_filename or "invoice.png",
-                "event_type": request.event_type,
-            })
-            if ok:
-                queued_targets.append(ph)
-            else:
-                queue_errors.append(f"{ph}: Redis queue unavailable")
+        else:
+            import random
+            shuffled_phones = list(member_phones)
+            random.shuffle(shuffled_phones)
+            for ph in shuffled_phones:
+                ok = await queue_openwa_outbound({
+                    "session_id": openwa_session_id,
+                    "to": ph,
+                    "text": request.message,
+                    "image_base64": request.image_base64 or "",
+                    "image_filename": request.image_filename or "invoice.png",
+                    "event_type": request.event_type,
+                })
+                if ok:
+                    queued_targets.append(ph)
+                else:
+                    queue_errors.append(f"{ph}: Redis queue unavailable")
 
         if queued_targets:
             delivery_status = "queued"

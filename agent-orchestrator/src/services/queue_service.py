@@ -956,18 +956,20 @@ async def check_openwa_rate_budget(session_id: str) -> bool:
         now = datetime.utcnow()
         hour_key = f"openwa_rate:{session_id}:h:{now.strftime('%Y%m%d%H')}"
         day_key = f"openwa_rate:{session_id}:d:{now.strftime('%Y%m%d')}"
+        cur_h = int(await redis.get(hour_key) or 0)
+        cur_d = int(await redis.get(day_key) or 0)
+        if cur_h >= OPENWA_HOURLY_CAP or cur_d >= OPENWA_DAILY_CAP:
+            logger.warning(
+                "OpenWA anti-ban rate cap reached for %s (hour=%s/%s, day=%s/%s); skipping send",
+                session_id, cur_h, OPENWA_HOURLY_CAP, cur_d, OPENWA_DAILY_CAP,
+            )
+            return False
         h_count = await redis.incr(hour_key)
         if h_count == 1:
             await redis.expire(hour_key, 3700)
         d_count = await redis.incr(day_key)
         if d_count == 1:
             await redis.expire(day_key, 86500)
-        if h_count > OPENWA_HOURLY_CAP or d_count > OPENWA_DAILY_CAP:
-            logger.warning(
-                "OpenWA anti-ban rate cap reached for %s (hour=%s/%s, day=%s/%s); skipping send",
-                session_id, h_count, OPENWA_HOURLY_CAP, d_count, OPENWA_DAILY_CAP,
-            )
-            return False
     except Exception:
         pass
     return True
@@ -1079,7 +1081,6 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     session_id = str(job.get("session_id") or "").strip()
     to = str(job.get("to") or "").strip()
     invite_link = str(job.get("invite_link") or "").strip()
-    text = await rephrase_openwa_text(str(job.get("text") or ""), str(job.get("event_type") or ""))
     image_base64 = str(job.get("image_base64") or "")
     image_filename = str(job.get("image_filename") or "image.png")
 
@@ -1089,6 +1090,8 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     if not await check_openwa_rate_budget(session_id):
         message_queue_counter.labels(status="openwa_outbound_rate_capped").inc()
         return False
+
+    text = await rephrase_openwa_text(str(job.get("text") or ""), str(job.get("event_type") or ""))
 
     openwa = OpenWAClient()
     if not to and invite_link and "chat.whatsapp.com" in invite_link:
