@@ -1004,7 +1004,8 @@ async def check_group_invite_membership(
 ):
     """Check if the workspace's WhatsApp session is already in the group and extract its @g.us JID."""
     tenant_id = UUID(current_user["tenant_id"])
-    t_ctx = await _get_tenant_whatsapp_context(db, tenant_id)
+    tenant = await db.get(Tenant, tenant_id)
+    t_ctx = dict((tenant.context if tenant else None) or {})
     openwa_session_id = str(t_ctx.get("openwa_session_id") or "").strip()
     if not openwa_session_id:
         return {
