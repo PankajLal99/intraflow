@@ -402,8 +402,8 @@ async def resolve_flagged_conversation(
     }
 
 
-OPENWA_MSG_INR = 0.05
-AI_RUN_INR = 0.15
+OPENWA_MSG_INR = 0.10
+AI_RUN_INR = 0.30
 META_UTILITY_INR = 0.1150
 META_MARKETING_INR = 0.8631
 USD_INR_RATE = 85.0

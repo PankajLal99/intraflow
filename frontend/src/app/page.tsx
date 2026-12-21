@@ -70,8 +70,8 @@ export default function LandingPage() {
     {
       name: 'WhatsApp Messaging',
       slug: 'payg-messaging',
-      price: '₹0.05',
-      period: '/ message ($0.0006)',
+      price: '₹0.10',
+      period: '/ message ($0.0012)',
       description: 'Purely usage-based — zero fixed monthly fee',
       features: [
         'Compare: Meta Utility ₹0.1150 / msg',
@@ -86,9 +86,9 @@ export default function LandingPage() {
     {
       name: 'AI Workflows & Replies',
       slug: 'ai-workflows',
-      price: '₹0.15',
-      period: '/ AI run ($0.0018)',
-      description: '2-way AI automation + ₹0.05/msg delivery',
+      price: '₹0.30',
+      period: '/ AI run ($0.0035)',
+      description: '2-way AI automation + ₹0.10/msg delivery',
       features: [
         'Everything in WhatsApp Messaging',
         '2-way AI customer & group replies',
