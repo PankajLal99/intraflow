@@ -1123,20 +1123,22 @@ async def dispatch_whatsapp_group_event(
         resolved_group_target = target if is_group_target else ""
         inv_link = str((matched_saved or {}).get("invite_link") or request.group_link or "").strip()
 
-        if resolved_group_target or (inv_link and "chat.whatsapp.com" in inv_link):
+        if resolved_group_target:
             ok = await queue_openwa_outbound({
                 "session_id": openwa_session_id,
                 "to": resolved_group_target,
-                "invite_link": "" if resolved_group_target else inv_link,
+                "invite_link": "",
                 "text": request.message,
                 "image_base64": request.image_base64 or "",
                 "image_filename": request.image_filename or "invoice.png",
                 "event_type": request.event_type,
             })
             if ok:
-                queued_targets.append(resolved_group_target or inv_link)
+                queued_targets.append(resolved_group_target)
             else:
                 queue_errors.append("group: Redis queue unavailable")
+        elif inv_link and "chat.whatsapp.com" in inv_link:
+            queue_errors.append("group: session not in group (auto-join disabled)")
         else:
             import random
             shuffled_phones = list(member_phones)

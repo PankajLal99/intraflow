@@ -279,6 +279,23 @@ class OpenWAClient:
             response.raise_for_status()
             return response.json()
 
+    async def get_joined_groups(self, session_id: str) -> Optional[List[Dict[str, Any]]]:
+        """Return list of WhatsApp groups the session is already a member of, or None on error."""
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            ref = await self._resolve_session_ref(client, session_id)
+            try:
+                resp = await client.get(
+                    f"{self.base_url}/sessions/{ref}/groups",
+                    headers=self.headers,
+                )
+                if resp.status_code < 400 and resp.content:
+                    data = resp.json()
+                    if isinstance(data, list):
+                        return data
+            except Exception:
+                pass
+        return None
+
     async def join_group_by_link(self, session_id: str, invite_link_or_code: str) -> Optional[str]:
         """Join a WhatsApp group via invite link/code on OpenWA and return its @g.us JID if available."""
         raw = (invite_link_or_code or "").strip()

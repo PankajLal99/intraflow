@@ -1094,12 +1094,16 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     text = "" if image_base64 else await rephrase_openwa_text(str(job.get("text") or ""), str(job.get("event_type") or ""))
 
     openwa = OpenWAClient()
-    if not to and invite_link and "chat.whatsapp.com" in invite_link:
-        resolved = await openwa.join_group_by_link(session_id, invite_link)
-        if not resolved:
-            logger.warning("OpenWA outbound job could not resolve group link %s", invite_link)
-            return False
-        to = resolved
+    if not to:
+        logger.info("OpenWA outbound skipped: no resolved group JID (auto-join disabled) for %s", invite_link)
+        return False
+    if to.endswith("@g.us"):
+        joined_groups = await openwa.get_joined_groups(session_id)
+        if joined_groups is not None:
+            joined_ids = {str(g.get("id") or "").strip() for g in joined_groups if isinstance(g, dict)}
+            if to not in joined_ids:
+                logger.info("OpenWA outbound skipped: session %s is not a member of group %s", session_id, to)
+                return False
 
     # Random human reaction/think delay before starting to type
     await asyncio.sleep(random.uniform(0.8, 4.2))
