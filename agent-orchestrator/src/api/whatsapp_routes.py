@@ -991,6 +991,53 @@ class GroupDispatchRequest(BaseModel):
     dry_run: bool = False
 
 
+class GroupInviteCheckRequest(BaseModel):
+    group_link: str = ""
+    group_name: str = ""
+
+
+@router.post("/groups/check-invite")
+async def check_group_invite_membership(
+    request: GroupInviteCheckRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Check if the workspace's WhatsApp session is already in the group and extract its @g.us JID."""
+    tenant_id = UUID(current_user["tenant_id"])
+    t_ctx = await _get_tenant_whatsapp_context(db, tenant_id)
+    openwa_session_id = str(t_ctx.get("openwa_session_id") or "").strip()
+    if not openwa_session_id:
+        return {
+            "is_member": False,
+            "group_jid": "",
+            "group_name": "",
+            "message": "No active WhatsApp session connected in IntraFlow. Please scan QR first.",
+        }
+
+    from src.services.openwa_client import OpenWAClient
+
+    client = OpenWAClient()
+    matched = await client.resolve_joined_group_by_invite(
+        openwa_session_id,
+        invite_link=request.group_link,
+        group_name=request.group_name,
+    )
+    if matched and matched.get("id"):
+        return {
+            "is_member": True,
+            "group_jid": matched["id"],
+            "group_name": matched.get("name") or request.group_name,
+            "matched_by": matched.get("matched_by") or "invite_code",
+            "message": "WhatsApp number is in the group and Group ID was extracted.",
+        }
+    return {
+        "is_member": False,
+        "group_jid": "",
+        "group_name": request.group_name,
+        "message": "Our WhatsApp number is not added to this group yet. Please add our WhatsApp number to the group first.",
+    }
+
+
 @router.post("/groups/dispatch")
 async def dispatch_whatsapp_group_event(
     request: GroupDispatchRequest,
@@ -1125,21 +1172,14 @@ async def dispatch_whatsapp_group_event(
         resolved_group_target = target if is_group_target else ""
         inv_link = str((matched_saved or {}).get("invite_link") or request.group_link or "").strip()
 
-        if not resolved_group_target and request.group_name:
-            def _norm_gname(s: str) -> str:
-                return _re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
-
-            want_name = _norm_gname(request.group_name)
-            joined = await OpenWAClient().get_joined_groups(openwa_session_id)
-            if joined and want_name:
-                for jg in joined:
-                    if not isinstance(jg, dict):
-                        continue
-                    jg_id = str(jg.get("id") or "").strip()
-                    jg_name = _norm_gname(str(jg.get("name") or ""))
-                    if jg_id.endswith("@g.us") and (jg_name == want_name or want_name in jg_name or jg_name in want_name):
-                        resolved_group_target = jg_id
-                        break
+        if not resolved_group_target and (inv_link or request.group_name):
+            matched_joined = await OpenWAClient().resolve_joined_group_by_invite(
+                openwa_session_id,
+                invite_link=inv_link,
+                group_name=request.group_name,
+            )
+            if matched_joined and matched_joined.get("id"):
+                resolved_group_target = str(matched_joined["id"])
 
         if resolved_group_target:
             ok = await queue_openwa_outbound({

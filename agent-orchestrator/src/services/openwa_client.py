@@ -296,6 +296,62 @@ class OpenWAClient:
                 pass
         return None
 
+    async def resolve_joined_group_by_invite(
+        self,
+        session_id: str,
+        invite_link: str = "",
+        group_name: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """Check if session is already in a group matching `invite_link` or `group_name` without joining."""
+        raw = (invite_link or "").strip()
+        match = re.search(r"chat\.whatsapp\.com/([A-Za-z0-9]+)", raw)
+        want_code = match.group(1) if match else ""
+        want_name = re.sub(r"[^a-z0-9]+", " ", (group_name or "").lower()).strip()
+
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            ref = await self._resolve_session_ref(client, session_id)
+            try:
+                resp = await client.get(f"{self.base_url}/sessions/{ref}/groups", headers=self.headers)
+                if resp.status_code >= 400 or not resp.content:
+                    return None
+                groups = resp.json()
+                if not isinstance(groups, list):
+                    return None
+            except Exception:
+                return None
+
+            # 1. Exact invite-code check on already-joined groups (read-only, never joins)
+            if want_code:
+                for g in groups:
+                    if not isinstance(g, dict):
+                        continue
+                    gid = str(g.get("id") or "").strip()
+                    if not gid.endswith("@g.us"):
+                        continue
+                    try:
+                        ic_resp = await client.get(
+                            f"{self.base_url}/sessions/{ref}/groups/{gid}/invite-code",
+                            headers=self.headers,
+                        )
+                        if ic_resp.status_code < 400 and ic_resp.content:
+                            ic_data = ic_resp.json() or {}
+                            if str(ic_data.get("inviteCode") or "").strip() == want_code:
+                                return {"id": gid, "name": str(g.get("name") or ""), "matched_by": "invite_code"}
+                    except Exception:
+                        continue
+
+            # 2. Fallback: normalized group name match on already-joined groups
+            if want_name:
+                for g in groups:
+                    if not isinstance(g, dict):
+                        continue
+                    gid = str(g.get("id") or "").strip()
+                    gname = re.sub(r"[^a-z0-9]+", " ", str(g.get("name") or "").lower()).strip()
+                    if gid.endswith("@g.us") and (gname == want_name or want_name in gname or gname in want_name):
+                        return {"id": gid, "name": str(g.get("name") or ""), "matched_by": "group_name"}
+
+        return None
+
     async def join_group_by_link(self, session_id: str, invite_link_or_code: str) -> Optional[str]:
         """Join a WhatsApp group via invite link/code on OpenWA and return its @g.us JID if available."""
         raw = (invite_link_or_code or "").strip()
