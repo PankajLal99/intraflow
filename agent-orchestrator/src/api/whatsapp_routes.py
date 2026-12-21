@@ -1116,12 +1116,30 @@ async def dispatch_whatsapp_group_event(
     prefer_openwa = str(t_ctx.get("whatsapp_provider") or "").lower() == "openwa" or bool(openwa_session_id)
 
     if not request.dry_run and prefer_openwa and openwa_session_id:
+        import re as _re
+        from src.services.openwa_client import OpenWAClient
         from src.services.queue_service import queue_openwa_outbound
 
         queued_targets: List[str] = []
         queue_errors: List[str] = []
         resolved_group_target = target if is_group_target else ""
         inv_link = str((matched_saved or {}).get("invite_link") or request.group_link or "").strip()
+
+        if not resolved_group_target and request.group_name:
+            def _norm_gname(s: str) -> str:
+                return _re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+            want_name = _norm_gname(request.group_name)
+            joined = await OpenWAClient().get_joined_groups(openwa_session_id)
+            if joined and want_name:
+                for jg in joined:
+                    if not isinstance(jg, dict):
+                        continue
+                    jg_id = str(jg.get("id") or "").strip()
+                    jg_name = _norm_gname(str(jg.get("name") or ""))
+                    if jg_id.endswith("@g.us") and (jg_name == want_name or want_name in jg_name or jg_name in want_name):
+                        resolved_group_target = jg_id
+                        break
 
         if resolved_group_target:
             ok = await queue_openwa_outbound({
