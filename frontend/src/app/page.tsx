@@ -71,7 +71,7 @@ export default function LandingPage() {
       name: 'WhatsApp Messaging',
       slug: 'payg-messaging',
       price: '₹0.30',
-      period: '/ message ($0.0035)',
+      period: '/ message',
       description: 'Includes WhatsApp Gateway + Cloud Server — zero fixed fee',
       features: [
         'Compare: Meta Marketing ₹0.8631 / msg',
@@ -87,7 +87,7 @@ export default function LandingPage() {
       name: 'AI Workflows & Replies',
       slug: 'ai-workflows',
       price: '₹0.30',
-      period: '/ AI run ($0.0035)',
+      period: '/ AI run',
       description: '2-way AI automation + ₹0.30/msg cloud delivery',
       features: [
         'Everything in WhatsApp Messaging',
@@ -437,7 +437,7 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4">
           <div className="text-center mb-16">
             <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4">
-              Usage-Based Pricing in INR &amp; USD
+              Usage-Based Pricing in INR (₹)
             </h2>
             <p className="text-xl text-gray-600">
               No fixed monthly plans — pay only for messages sent and AI workflows run

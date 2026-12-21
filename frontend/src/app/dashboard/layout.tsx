@@ -108,7 +108,7 @@ export default function DashboardLayout({
   const navigation = [
     { name: 'Dashboard', href: '/dashboard', icon: Home },
     { name: 'WhatsApp Chats', href: '/dashboard/conversations', icon: MessageSquare },
-    { name: 'OpenWA QR', href: '/dashboard/settings#openwa-qr', icon: MessageCircle },
+    { name: 'WhatsApp QR', href: '/dashboard/settings#openwa-qr', icon: MessageCircle },
     { name: 'Groups', href: '/dashboard/groups', icon: Share2 },
     { name: 'Usage & Pricing', href: '/dashboard/pricing', icon: IndianRupee },
     { name: 'Settings', href: '/dashboard/settings', icon: Settings },

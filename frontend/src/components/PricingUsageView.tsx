@@ -82,10 +82,6 @@ function fmtInr(v: number) {
   return `₹${Number(v || 0).toFixed(2)}`
 }
 
-function fmtUsd(v: number) {
-  return `$${Number(v || 0).toFixed(4)}`
-}
-
 function DailyTable({ daily }: { daily: DailyRow[] }) {
   const [expandedDay, setExpandedDay] = useState<string | null>(daily[0]?.date || null)
 
@@ -106,7 +102,7 @@ function DailyTable({ daily }: { daily: DailyRow[] }) {
             <th className="px-4 py-3 text-right">Messages (Out / In)</th>
             <th className="px-4 py-3 text-right">Groups / Targets</th>
             <th className="px-4 py-3 text-right">AI Runs</th>
-            <th className="px-4 py-3 text-right">IntraFlow Charge (INR / USD)</th>
+            <th className="px-4 py-3 text-right">IntraFlow Charge (INR)</th>
             <th className="px-4 py-3 text-right">Meta Utility Ref.</th>
             <th className="px-4 py-3 text-right">You Save</th>
           </tr>
@@ -135,15 +131,12 @@ function DailyTable({ daily }: { daily: DailyRow[] }) {
                   <td className="px-4 py-3 text-right tabular-nums text-gray-700">{day.ai_workflow_runs}</td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     <div className="font-semibold text-emerald-700">{fmtInr(day.total_inr)}</div>
-                    <div className="text-xs text-gray-500">{fmtUsd(day.total_usd)}</div>
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums text-gray-500">
                     <div>{fmtInr(day.meta_equivalent_inr)}</div>
-                    <div className="text-xs">{fmtUsd(day.meta_equivalent_usd)}</div>
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums font-medium text-blue-700">
                     <div>{fmtInr(day.savings_inr)}</div>
-                    <div className="text-xs">{fmtUsd(day.savings_usd)}</div>
                   </td>
                 </tr>
                 {isOpen && (
@@ -160,7 +153,7 @@ function DailyTable({ daily }: { daily: DailyRow[] }) {
                               <th className="px-3 py-2">Event Type</th>
                               <th className="px-3 py-2">Direction</th>
                               <th className="px-3 py-2 text-right">Count</th>
-                              <th className="px-3 py-2 text-right">Message Charge (INR / USD)</th>
+                              <th className="px-3 py-2 text-right">Message Charge (INR)</th>
                               <th className="px-3 py-2 text-right">Meta Ref.</th>
                             </tr>
                           </thead>
@@ -172,10 +165,10 @@ function DailyTable({ daily }: { daily: DailyRow[] }) {
                                 <td className="px-3 py-2 text-slate-600">{b.direction}</td>
                                 <td className="px-3 py-2 text-right tabular-nums font-semibold">{b.count}</td>
                                 <td className="px-3 py-2 text-right tabular-nums text-emerald-700">
-                                  {fmtInr(b.total_inr)} <span className="text-slate-400">({fmtUsd(b.total_usd)})</span>
+                                  {fmtInr(b.total_inr)}
                                 </td>
                                 <td className="px-3 py-2 text-right tabular-nums text-slate-500">
-                                  {fmtInr(b.meta_equivalent_inr)} <span className="text-slate-400">({fmtUsd(b.meta_equivalent_usd)})</span>
+                                  {fmtInr(b.meta_equivalent_inr)}
                                 </td>
                               </tr>
                             ))}
@@ -245,7 +238,7 @@ export default function PricingUsageView({
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 text-emerald-950 font-semibold">
             <Sparkles className="h-5 w-5 text-emerald-700" />
-            <span>{pricingModel.provider} — Usage-Based Rates (INR & USD)</span>
+            <span>{pricingModel.provider} — Usage-Based Rates (INR)</span>
           </div>
           <a
             href={pricingModel.meta_pricing_url}
@@ -260,20 +253,19 @@ export default function PricingUsageView({
           <div className="rounded-lg bg-white p-3 border border-emerald-100">
             <div className="text-gray-500">IntraFlow WhatsApp Message</div>
             <div className="text-base font-bold text-emerald-700 mt-0.5">
-              {fmtInr(pricingModel.openwa_per_msg_inr)} <span className="text-xs font-normal text-gray-500">/ {fmtUsd(pricingModel.openwa_per_msg_usd)}</span>
+              {fmtInr(pricingModel.openwa_per_msg_inr)} <span className="text-xs font-normal text-gray-500">/ message</span>
             </div>
           </div>
           <div className="rounded-lg bg-white p-3 border border-emerald-100">
             <div className="text-gray-500">AI Workflow / Reply Run</div>
             <div className="text-base font-bold text-emerald-700 mt-0.5">
-              {fmtInr(pricingModel.ai_run_inr)} <span className="text-xs font-normal text-gray-500">/ {fmtUsd(pricingModel.ai_run_usd)}</span>
+              {fmtInr(pricingModel.ai_run_inr)} <span className="text-xs font-normal text-gray-500">/ AI run</span>
             </div>
           </div>
           <div className="rounded-lg bg-white p-3 border border-emerald-100">
             <div className="text-gray-500">Official Meta Utility / Marketing Ref.</div>
             <div className="text-base font-bold text-gray-800 mt-0.5">
-              {fmtInr(pricingModel.meta_utility_inr)} – {fmtInr(pricingModel.meta_marketing_inr)}{' '}
-              <span className="text-xs font-normal text-gray-500">/ {fmtUsd(pricingModel.meta_utility_usd)} – {fmtUsd(pricingModel.meta_marketing_usd)}</span>
+              {fmtInr(pricingModel.meta_utility_inr)} – {fmtInr(pricingModel.meta_marketing_inr)}
             </div>
           </div>
         </div>
@@ -309,13 +301,13 @@ export default function PricingUsageView({
         <div className="rounded-xl border border-emerald-200 bg-white p-4 shadow-sm">
           <div className="text-xs text-gray-500">IntraFlow Message + AI Charge</div>
           <div className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">{fmtInr(summary.total_inr)}</div>
-          <div className="text-xs text-gray-500 mt-0.5 tabular-nums">{fmtUsd(summary.total_usd)} USD (1 USD = ₹{pricingModel.usd_inr_rate})</div>
+          <div className="text-xs text-gray-500 mt-0.5">Pure usage charge (INR)</div>
         </div>
         <div className="rounded-xl border border-blue-200 bg-white p-4 shadow-sm">
-          <div className="text-xs text-gray-500">Meta Utility Equivalent & Savings</div>
+          <div className="text-xs text-gray-500">Meta Equivalent &amp; Savings</div>
           <div className="mt-2 text-2xl font-bold text-blue-700 tabular-nums">Save {fmtInr(summary.savings_inr)}</div>
           <div className="text-xs text-gray-500 mt-0.5 tabular-nums">
-            Meta ref: {fmtInr(summary.meta_equivalent_inr)} ({fmtUsd(summary.meta_equivalent_usd)})
+            Meta ref: {fmtInr(summary.meta_equivalent_inr)}
           </div>
         </div>
       </div>
@@ -357,11 +349,9 @@ export default function PricingUsageView({
                         <td className="px-4 py-3 text-right tabular-nums">{t.summary.ai_workflow_runs}</td>
                         <td className="px-4 py-3 text-right tabular-nums">
                           <div className="font-semibold text-emerald-700">{fmtInr(t.summary.total_inr)}</div>
-                          <div className="text-xs text-gray-500">{fmtUsd(t.summary.total_usd)}</div>
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums text-gray-500">
                           <div>{fmtInr(t.summary.meta_equivalent_inr)}</div>
-                          <div className="text-xs">{fmtUsd(t.summary.meta_equivalent_usd)}</div>
                         </td>
                       </tr>
                       {isOpen && (

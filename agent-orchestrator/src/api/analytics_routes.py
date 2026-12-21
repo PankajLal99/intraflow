@@ -596,7 +596,7 @@ async def build_tenant_pricing_report(
     sum_openwa_inr = round(tot_out * OPENWA_MSG_INR, 2)
     sum_ai_inr = round(tot_ai * AI_RUN_INR, 2)
     sum_total_inr = round(sum_openwa_inr + sum_ai_inr, 2)
-    sum_meta_inr = round(tot_out * META_UTILITY_INR, 2)
+    sum_meta_inr = round(tot_out * META_MARKETING_INR, 2)
     sum_savings_inr = round(max(0.0, sum_meta_inr - sum_openwa_inr), 2)
 
     return {
