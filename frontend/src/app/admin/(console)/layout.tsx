@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { DollarSign, LayoutDashboard, LogOut, MessageCircle, Shield, Users } from 'lucide-react'
+import { IndianRupee, LayoutDashboard, LogOut, MessageCircle, Shield, Users } from 'lucide-react'
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter()
@@ -29,7 +29,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const links = [
     { name: 'Overview', href: '/admin', icon: LayoutDashboard },
     { name: 'Clients', href: '/admin/clients', icon: Users },
-    { name: 'Pricing & Usage', href: '/admin/pricing', icon: DollarSign },
+    { name: 'Pricing & Usage', href: '/admin/pricing', icon: IndianRupee },
     { name: 'OpenWA Gateway', href: '/admin/openwa', icon: MessageCircle },
   ]
 
