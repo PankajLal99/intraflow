@@ -1326,6 +1326,8 @@ async def dispatch_whatsapp_group_event(
                 "has_image": bool(image_bytes),
                 "image_bytes": len(image_bytes) if image_bytes else 0,
                 "status": delivery_status,
+                "openwa_note": str(provider_resp.get("openwa_note") or ""),
+                "error": "; ".join(str(e) for e in (provider_resp.get("errors") or [])),
             },
         )
     )

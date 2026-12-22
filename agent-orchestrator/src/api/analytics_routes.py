@@ -700,6 +700,16 @@ async def build_client_dispatch_summary(db: AsyncSession, tenant_id: UUID) -> di
                 totals["skipped_or_failed_today"] += 1
 
         if len(recent) < 50:
+            note = str(meta.get("openwa_note") or meta.get("error") or meta.get("reason") or "").strip()
+            if not note and msg_status not in {"sent", "queued", "delivered", "read"}:
+                if msg_status == "queued_intraflow" and meta.get("group_link") and not meta.get("group_jid"):
+                    note = "WhatsApp number not in group yet (auto-join disabled)"
+                elif msg_status == "queued_intraflow":
+                    note = "Queued in IntraFlow only — OpenWA session did not deliver"
+                elif msg_status == "skipped":
+                    note = "Skipped (no active WhatsApp group or rule disabled)"
+                else:
+                    note = "Delivery failed"
             recent.append(
                 {
                     "id": str(msg.id),
@@ -712,7 +722,7 @@ async def build_client_dispatch_summary(db: AsyncSession, tenant_id: UUID) -> di
                     "customer_phone": user.phone_number or user.whatsapp_id or "",
                     "has_image": bool(meta.get("has_image")),
                     "can_retry": bool((msg.content or "").strip()) and msg_status not in {"sent", "queued", "delivered", "read"},
-                    "note": str(meta.get("openwa_note") or meta.get("error") or meta.get("reason") or ""),
+                    "note": note,
                 }
             )
 

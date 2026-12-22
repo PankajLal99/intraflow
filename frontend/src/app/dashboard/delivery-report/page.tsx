@@ -269,7 +269,7 @@ export default function DeliveryReportPage() {
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5">Group / Tag</th>
                 <th className="px-3 py-2.5">Recipient</th>
-                <th className="px-3 py-2.5">Note</th>
+                <th className="px-3 py-2.5">Reason / Note</th>
                 <th className="px-3 py-2.5 text-right">Action</th>
               </tr>
             </thead>
@@ -307,7 +307,7 @@ export default function DeliveryReportPage() {
                     <td className="px-3 py-2.5 text-gray-600">
                       {item.customer_name || item.customer_phone || '—'}
                     </td>
-                    <td className="px-3 py-2.5 text-gray-500 max-w-xs truncate" title={item.note}>
+                    <td className="px-3 py-2.5 text-gray-600 max-w-sm whitespace-normal break-words">
                       {item.note || (item.has_image ? 'Image' : 'Text')}
                     </td>
                     <td className="px-3 py-2.5 text-right">
