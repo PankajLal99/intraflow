@@ -635,3 +635,194 @@ async def workspace_pricing_usage(
         "pricing_model": get_pricing_model(),
         **report,
     }
+
+
+async def build_client_dispatch_summary(db: AsyncSession, tenant_id: UUID) -> dict:
+    """Aggregate today's (IST) and 24h outbound WhatsApp dispatch stats + recent logs for a tenant."""
+    now_utc = datetime.utcnow()
+    ist_now = now_utc + timedelta(hours=5, minutes=30)
+    ist_midnight_utc = (ist_now.replace(hour=0, minute=0, second=0, microsecond=0)) - timedelta(hours=5, minutes=30)
+    since_24h = now_utc - timedelta(hours=24)
+
+    rows_24h = (
+        await db.execute(
+            select(Message, Conversation)
+            .join(Conversation, Message.conversation_id == Conversation.id)
+            .where(
+                Message.tenant_id == tenant_id,
+                Message.direction == "outbound",
+                Message.created_at >= min(ist_midnight_utc, since_24h),
+            )
+            .order_by(Message.created_at.desc())
+        )
+    ).all()
+
+    by_event: dict[str, dict] = {}
+    totals = {
+        "total_today": 0,
+        "sent_or_queued_today": 0,
+        "queued_intraflow_today": 0,
+        "skipped_or_failed_today": 0,
+        "total_24h": 0,
+    }
+    recent: list[dict] = []
+
+    for msg, conv in rows_24h:
+        meta = msg.extra_metadata if isinstance(msg.extra_metadata, dict) else {}
+        event_type = str(meta.get("event_type") or meta.get("source") or msg.message_type or "message")
+        msg_status = str(meta.get("status") or "sent").lower()
+        is_today = msg.created_at >= ist_midnight_utc
+        if msg.created_at >= since_24h:
+            totals["total_24h"] += 1
+
+        if is_today:
+            totals["total_today"] += 1
+            bucket = by_event.setdefault(
+                event_type,
+                {
+                    "event_type": event_type,
+                    "sent_or_queued": 0,
+                    "queued_intraflow": 0,
+                    "skipped_or_failed": 0,
+                    "total": 0,
+                },
+            )
+            bucket["total"] += 1
+            if msg_status in {"sent", "queued", "delivered", "read"}:
+                bucket["sent_or_queued"] += 1
+                totals["sent_or_queued_today"] += 1
+            elif msg_status == "queued_intraflow":
+                bucket["queued_intraflow"] += 1
+                totals["queued_intraflow_today"] += 1
+            else:
+                bucket["skipped_or_failed"] += 1
+                totals["skipped_or_failed_today"] += 1
+
+        if len(recent) < 50:
+            recent.append(
+                {
+                    "id": str(msg.id),
+                    "created_at": msg.created_at.isoformat() if msg.created_at else None,
+                    "event_type": event_type,
+                    "status": msg_status,
+                    "tag": str(meta.get("tag") or ""),
+                    "group_name": str(meta.get("group_name") or ""),
+                    "customer_name": conv.customer_name or "",
+                    "customer_phone": conv.customer_phone or "",
+                    "has_image": bool(meta.get("has_image")),
+                    "can_retry": bool((msg.content or "").strip()) and msg_status not in {"sent", "queued", "delivered", "read"},
+                    "note": str(meta.get("openwa_note") or meta.get("error") or meta.get("reason") or ""),
+                }
+            )
+
+    sessions = (
+        await db.execute(select(WhatsAppSession).where(WhatsAppSession.tenant_id == tenant_id))
+    ).scalars().all()
+
+    return {
+        "date_ist": ist_now.date().isoformat(),
+        "totals": totals,
+        "by_event_type": sorted(by_event.values(), key=lambda x: (-x["total"], x["event_type"])),
+        "recent": recent,
+        "whatsapp_sessions": [
+            {
+                "session_id": s.session_id,
+                "status": s.status,
+                "phone_number": s.phone_number or "",
+            }
+            for s in sessions
+        ],
+    }
+
+
+@router.get("/delivery-report")
+async def workspace_delivery_report(
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Outbound WhatsApp delivery report (KPIs, event breakdown, recent dispatches) for current tenant."""
+    tenant_id = UUID(current_user["tenant_id"])
+    return await build_client_dispatch_summary(db, tenant_id)
+
+
+@router.post("/delivery-report/{message_id}/retry")
+async def retry_delivery_message(
+    message_id: UUID,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retry sending a failed / queued_intraflow outbound text message via OpenWA."""
+    from src.services.openwa_client import OpenWAClient
+
+    tenant_id = UUID(current_user["tenant_id"])
+    row = (
+        await db.execute(
+            select(Message, Conversation)
+            .join(Conversation, Message.conversation_id == Conversation.id)
+            .where(Message.id == message_id, Message.tenant_id == tenant_id, Message.direction == "outbound")
+        )
+    ).first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
+    msg, conv = row
+    meta = dict(msg.extra_metadata) if isinstance(msg.extra_metadata, dict) else {}
+
+    session = (
+        await db.execute(
+            select(WhatsAppSession)
+            .where(WhatsAppSession.tenant_id == tenant_id, WhatsAppSession.status == "connected")
+            .limit(1)
+        )
+    ).scalars().first()
+    if not session:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No connected WhatsApp session.")
+
+    client = OpenWAClient()
+    target_to = str(meta.get("group_jid") or "").strip()
+    if not target_to and (meta.get("group_link") or meta.get("group_name")):
+        resolved = await client.resolve_joined_group_by_invite(
+            session.session_id,
+            invite_link=str(meta.get("group_link") or ""),
+            group_name=str(meta.get("group_name") or ""),
+        )
+        if resolved and resolved.get("id"):
+            target_to = str(resolved["id"])
+            meta["group_jid"] = target_to
+    if not target_to and conv.customer_phone and "chat.whatsapp.com" not in conv.customer_phone:
+        target_to = conv.customer_phone
+
+    if not target_to or "chat.whatsapp.com" in target_to:
+        meta["openwa_note"] = "group: session not in group (auto-join disabled)"
+        msg.extra_metadata = meta
+        flag_modified(msg, "extra_metadata")
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="WhatsApp number is not in this group yet. Add our number to the group and retry.",
+        )
+
+    text_body = (msg.content or "").strip()
+    if not text_body:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image-only dispatch cannot be retried from IntraFlow; resend from Inventory Manager.",
+        )
+
+    try:
+        await client.send_text_message(session.session_id, target_to, text_body)
+    except Exception as exc:
+        meta["status"] = "failed"
+        meta["error"] = str(exc)
+        msg.extra_metadata = meta
+        flag_modified(msg, "extra_metadata")
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"OpenWA send failed: {exc}")
+
+    meta["status"] = "queued"
+    meta["retried_at"] = datetime.utcnow().isoformat()
+    meta.pop("openwa_note", None)
+    meta.pop("error", None)
+    msg.extra_metadata = meta
+    flag_modified(msg, "extra_metadata")
+    await db.commit()
+    return {"ok": True, "status": "queued", "target": target_to}

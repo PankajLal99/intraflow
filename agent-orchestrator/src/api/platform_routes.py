@@ -316,7 +316,8 @@ async def client_detail(
     )).scalar_one())
     row = _client_row(tenant, team, workflows, conversations, messages)
     row["agents"] = public_agents(tenant.context)
-    row["dispatch_summary"] = await _build_client_dispatch_summary(db, tenant.id)
+    from src.api.analytics_routes import build_client_dispatch_summary
+    row["dispatch_summary"] = await build_client_dispatch_summary(db, tenant.id)
     return row
 
 

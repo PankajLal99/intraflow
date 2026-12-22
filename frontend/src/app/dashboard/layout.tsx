@@ -107,6 +107,7 @@ export default function DashboardLayout({
 
   const navigation = [
     { name: 'Dashboard', href: '/dashboard', icon: Home },
+    { name: 'Delivery Report', href: '/dashboard/delivery-report', icon: BarChart3 },
     { name: 'WhatsApp Chats', href: '/dashboard/conversations', icon: MessageSquare },
     { name: 'WhatsApp QR', href: '/dashboard/settings#openwa-qr', icon: MessageCircle },
     { name: 'Groups', href: '/dashboard/groups', icon: Share2 },
