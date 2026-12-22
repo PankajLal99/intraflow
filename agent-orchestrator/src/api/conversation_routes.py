@@ -20,7 +20,8 @@ from src.database.models import Conversation, ConversationStatus, Message, Tenan
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
-UPLOADS = Path(__file__).resolve().parents[2] / "data" / "uploads"
+UPLOADS = Path(__file__).resolve().parents[1] / "uploads"
+LEGACY_UPLOADS = Path(__file__).resolve().parents[2] / "data" / "uploads"
 
 
 async def record_exchange(
@@ -265,7 +266,11 @@ async def open_attachment(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found")
     path = UPLOADS / str(tenant_id) / file_id
     if not path.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found")
+        legacy_path = LEGACY_UPLOADS / str(tenant_id) / file_id
+        if legacy_path.is_file():
+            path = legacy_path
+        else:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found")
     return FileResponse(path, media_type=match.get("content_type") or "application/octet-stream", filename=match.get("filename") or "file")
 
 

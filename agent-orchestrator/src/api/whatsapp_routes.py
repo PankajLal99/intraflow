@@ -1311,6 +1311,39 @@ async def dispatch_whatsapp_group_event(
         db.add(conv)
         await db.flush()
 
+    attachment_meta = None
+    msg_type = "text"
+    if image_bytes:
+        from src.agents.parent_agent import _image_kind
+        from src.api.conversation_routes import UPLOADS
+
+        fname = (request.image_filename or "invoice.png").strip() or "invoice.png"
+        detected = _image_kind(image_bytes)
+        if detected:
+            kind = "image"
+            ctype = detected
+            msg_type = "image"
+        elif fname.lower().endswith(".pdf") or image_bytes[:4] == b"%PDF":
+            kind = "file"
+            ctype = "application/pdf"
+            msg_type = "document"
+        else:
+            kind = "file"
+            ctype = "application/octet-stream"
+            msg_type = "document"
+
+        file_id = str(uuid.uuid4())
+        folder = UPLOADS / str(tenant_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / file_id).write_bytes(image_bytes)
+        attachment_meta = {
+            "file_id": file_id,
+            "filename": fname,
+            "content_type": ctype,
+            "kind": kind,
+            "size": len(image_bytes),
+        }
+
     db.add(
         Message(
             tenant_id=tenant_id,
@@ -1318,6 +1351,7 @@ async def dispatch_whatsapp_group_event(
             message_id=f"grp-{uuid.uuid4()}",
             direction="outbound",
             content=request.message,
+            message_type=msg_type,
             extra_metadata={
                 "event_type": request.event_type,
                 "tag": request.tag,
@@ -1325,6 +1359,7 @@ async def dispatch_whatsapp_group_event(
                 "group_link": request.group_link,
                 "has_image": bool(image_bytes),
                 "image_bytes": len(image_bytes) if image_bytes else 0,
+                **({"attachment": attachment_meta} if attachment_meta else {}),
                 "status": delivery_status,
                 "openwa_note": str(provider_resp.get("openwa_note") or ""),
                 "error": "; ".join(str(e) for e in (provider_resp.get("errors") or [])),

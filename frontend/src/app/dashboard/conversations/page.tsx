@@ -127,12 +127,14 @@ function AuthAttachmentPreview({
   onOpen: (att: Attachment) => void
 }) {
   const [blobUrl, setBlobUrl] = useState<string>('')
+  const [loadFailed, setLoadFailed] = useState(false)
   const isImage = attachment.kind === 'image' || attachment.content_type?.startsWith('image/')
   const isPdf = attachment.content_type === 'application/pdf' || attachment.filename.toLowerCase().endsWith('.pdf')
 
   useEffect(() => {
     let active = true
     let created = ''
+    setLoadFailed(false)
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : ''
     axios
       .get(`${API}/api/v1/conversations/attachments/${attachment.file_id}`, {
@@ -144,7 +146,9 @@ function AuthAttachmentPreview({
         created = URL.createObjectURL(res.data)
         setBlobUrl(created)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) setLoadFailed(true)
+      })
     return () => {
       active = false
       if (created) URL.revokeObjectURL(created)
@@ -162,6 +166,11 @@ function AuthAttachmentPreview({
               className="max-h-64 w-full max-w-[280px] object-cover rounded-lg transition group-hover:brightness-95"
             />
           </button>
+        ) : loadFailed ? (
+          <div className="h-24 w-56 flex items-center justify-center gap-2 text-xs text-slate-500 px-3 text-center">
+            <ImageIcon className="h-4 w-4 text-slate-400 shrink-0" />
+            <span>{attachment.filename || 'Image unavailable'}</span>
+          </div>
         ) : (
           <div className="h-36 w-56 flex items-center justify-center gap-2 text-xs text-slate-500">
             <ImageIcon className="h-4 w-4 animate-pulse" />
