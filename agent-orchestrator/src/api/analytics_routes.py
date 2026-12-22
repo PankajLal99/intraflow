@@ -646,8 +646,9 @@ async def build_client_dispatch_summary(db: AsyncSession, tenant_id: UUID) -> di
 
     rows_24h = (
         await db.execute(
-            select(Message, Conversation)
+            select(Message, Conversation, User)
             .join(Conversation, Message.conversation_id == Conversation.id)
+            .join(User, Conversation.user_id == User.id)
             .where(
                 Message.tenant_id == tenant_id,
                 Message.direction == "outbound",
@@ -667,7 +668,7 @@ async def build_client_dispatch_summary(db: AsyncSession, tenant_id: UUID) -> di
     }
     recent: list[dict] = []
 
-    for msg, conv in rows_24h:
+    for msg, conv, user in rows_24h:
         meta = msg.extra_metadata if isinstance(msg.extra_metadata, dict) else {}
         event_type = str(meta.get("event_type") or meta.get("source") or msg.message_type or "message")
         msg_status = str(meta.get("status") or "sent").lower()
@@ -707,8 +708,8 @@ async def build_client_dispatch_summary(db: AsyncSession, tenant_id: UUID) -> di
                     "status": msg_status,
                     "tag": str(meta.get("tag") or ""),
                     "group_name": str(meta.get("group_name") or ""),
-                    "customer_name": conv.customer_name or "",
-                    "customer_phone": conv.customer_phone or "",
+                    "customer_name": user.name or "",
+                    "customer_phone": user.phone_number or user.whatsapp_id or "",
                     "has_image": bool(meta.get("has_image")),
                     "can_retry": bool((msg.content or "").strip()) and msg_status not in {"sent", "queued", "delivered", "read"},
                     "note": str(meta.get("openwa_note") or meta.get("error") or meta.get("reason") or ""),
@@ -757,14 +758,15 @@ async def retry_delivery_message(
     tenant_id = UUID(current_user["tenant_id"])
     row = (
         await db.execute(
-            select(Message, Conversation)
+            select(Message, Conversation, User)
             .join(Conversation, Message.conversation_id == Conversation.id)
+            .join(User, Conversation.user_id == User.id)
             .where(Message.id == message_id, Message.tenant_id == tenant_id, Message.direction == "outbound")
         )
     ).first()
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
-    msg, conv = row
+    msg, conv, user = row
     meta = dict(msg.extra_metadata) if isinstance(msg.extra_metadata, dict) else {}
 
     session = (
@@ -788,8 +790,9 @@ async def retry_delivery_message(
         if resolved and resolved.get("id"):
             target_to = str(resolved["id"])
             meta["group_jid"] = target_to
-    if not target_to and conv.customer_phone and "chat.whatsapp.com" not in conv.customer_phone:
-        target_to = conv.customer_phone
+    phone_fallback = user.phone_number or user.whatsapp_id or ""
+    if not target_to and phone_fallback and "chat.whatsapp.com" not in phone_fallback:
+        target_to = phone_fallback
 
     if not target_to or "chat.whatsapp.com" in target_to:
         meta["openwa_note"] = "group: session not in group (auto-join disabled)"
