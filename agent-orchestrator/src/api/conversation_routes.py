@@ -188,6 +188,8 @@ async def get_conversation(
             "content": message.content,
             "created_at": f"{message.created_at.isoformat()}Z" if message.created_at else "",
             "attachment": (message.extra_metadata or {}).get("attachment"),
+            "has_image": bool((message.extra_metadata or {}).get("has_image")),
+            "image_bytes": (message.extra_metadata or {}).get("image_bytes") or 0,
             "buttons": (message.extra_metadata or {}).get("buttons") or [],
         }
         for message in result.scalars().all()

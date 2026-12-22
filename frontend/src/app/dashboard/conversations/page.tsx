@@ -45,6 +45,8 @@ interface ChatMessage {
   content: string
   created_at: string
   attachment?: Attachment | null
+  has_image?: boolean
+  image_bytes?: number
   buttons?: ChatButton[]
 }
 
@@ -977,12 +979,20 @@ export default function ConversationsPage() {
                           : 'bg-white text-[#111b21] rounded-tl-none'
                       }`}
                     >
-                      {message.attachment && (
+                      {message.attachment ? (
                         <AuthAttachmentPreview
                           attachment={message.attachment}
                           onOpen={(att) => openAttachment(att)}
                         />
-                      )}
+                      ) : message.has_image ? (
+                        <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-black/5 border border-black/10 px-2.5 py-2 text-xs text-[#54656f]">
+                          <ImageIcon className="h-4 w-4 text-[#008069] shrink-0" />
+                          <span>
+                            Image sent
+                            {message.image_bytes ? ` (${Math.max(1, Math.round(message.image_bytes / 1024))} KB)` : ''}
+                          </span>
+                        </div>
+                      ) : null}
                       {message.content && !(message.attachment && message.content === `Sent ${message.attachment.filename}`) ? (
                         <p>{linkify(message.content)}</p>
                       ) : null}
