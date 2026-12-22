@@ -24,6 +24,7 @@ from src.database.models import (
     TenantStatus,
     TenantUser,
     UserRole,
+    WhatsAppSession,
     Workflow,
 )
 from src.api.auth_routes import _auth_payload, _token_for
@@ -197,6 +198,103 @@ async def list_clients(
     ]
 
 
+async def _build_client_dispatch_summary(db: AsyncSession, tenant_id: UUID) -> dict:
+    """Aggregate today's (IST) and 24h outbound WhatsApp dispatch stats + recent logs for a client."""
+    now_utc = datetime.utcnow()
+    ist_now = now_utc + timedelta(hours=5, minutes=30)
+    ist_midnight_utc = (ist_now.replace(hour=0, minute=0, second=0, microsecond=0)) - timedelta(hours=5, minutes=30)
+    since_24h = now_utc - timedelta(hours=24)
+
+    rows_24h = (
+        await db.execute(
+            select(Message, Conversation)
+            .join(Conversation, Message.conversation_id == Conversation.id)
+            .where(
+                Message.tenant_id == tenant_id,
+                Message.direction == "outbound",
+                Message.created_at >= min(ist_midnight_utc, since_24h),
+            )
+            .order_by(Message.created_at.desc())
+        )
+    ).all()
+
+    by_event: dict[str, dict] = {}
+    totals = {
+        "total_today": 0,
+        "sent_or_queued_today": 0,
+        "queued_intraflow_today": 0,
+        "skipped_or_failed_today": 0,
+        "total_24h": 0,
+    }
+    recent: list[dict] = []
+
+    for msg, conv in rows_24h:
+        meta = msg.extra_metadata if isinstance(msg.extra_metadata, dict) else {}
+        event_type = str(meta.get("event_type") or meta.get("source") or msg.message_type or "message")
+        msg_status = str(meta.get("status") or "sent").lower()
+        is_today = msg.created_at >= ist_midnight_utc
+        if msg.created_at >= since_24h:
+            totals["total_24h"] += 1
+
+        if is_today:
+            totals["total_today"] += 1
+            bucket = by_event.setdefault(
+                event_type,
+                {
+                    "event_type": event_type,
+                    "sent_or_queued": 0,
+                    "queued_intraflow": 0,
+                    "skipped_or_failed": 0,
+                    "total": 0,
+                },
+            )
+            bucket["total"] += 1
+            if msg_status in {"sent", "queued", "delivered", "read"}:
+                bucket["sent_or_queued"] += 1
+                totals["sent_or_queued_today"] += 1
+            elif msg_status == "queued_intraflow":
+                bucket["queued_intraflow"] += 1
+                totals["queued_intraflow_today"] += 1
+            else:
+                bucket["skipped_or_failed"] += 1
+                totals["skipped_or_failed_today"] += 1
+
+        if len(recent) < 20:
+            recent.append(
+                {
+                    "id": str(msg.id),
+                    "created_at": msg.created_at.isoformat() if msg.created_at else None,
+                    "event_type": event_type,
+                    "status": msg_status,
+                    "tag": str(meta.get("tag") or ""),
+                    "group_name": str(meta.get("group_name") or ""),
+                    "customer_name": conv.customer_name or "",
+                    "customer_phone": conv.customer_phone or "",
+                    "has_image": bool(meta.get("has_image")),
+                    "note": str(meta.get("openwa_note") or meta.get("error") or meta.get("reason") or ""),
+                }
+            )
+
+    sessions = (
+        await db.execute(select(WhatsAppSession).where(WhatsAppSession.tenant_id == tenant_id))
+    ).scalars().all()
+
+    return {
+        "date_ist": ist_now.date().isoformat(),
+        "totals": totals,
+        "by_event_type": sorted(by_event.values(), key=lambda x: (-x["total"], x["event_type"])),
+        "recent": recent,
+        "whatsapp_sessions": [
+            {
+                "session_id": s.session_id,
+                "status": s.status,
+                "phone_number": s.phone_number or "",
+            }
+            for s in sessions
+        ],
+    }
+
+
 @router.get("/clients/{tenant_id}")
 async def client_detail(
     tenant_id: UUID,
@@ -218,6 +316,7 @@ async def client_detail(
     )).scalar_one())
     row = _client_row(tenant, team, workflows, conversations, messages)
     row["agents"] = public_agents(tenant.context)
+    row["dispatch_summary"] = await _build_client_dispatch_summary(db, tenant.id)
     return row
 
 
