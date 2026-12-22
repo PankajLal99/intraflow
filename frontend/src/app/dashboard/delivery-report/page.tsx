@@ -297,7 +297,11 @@ export default function DeliveryReportPage() {
                               : 'bg-red-50 text-red-700'
                         }`}
                       >
-                        {item.status}
+                        {item.status === 'queued'
+                          ? 'sent'
+                          : item.status === 'queued_intraflow'
+                            ? 'not sent'
+                            : item.status}
                       </span>
                     </td>
                     <td className="px-3 py-2.5 text-gray-700">
