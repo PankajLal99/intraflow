@@ -313,6 +313,13 @@ class OpenWAClient:
             try:
                 resp = await client.get(f"{self.base_url}/sessions/{ref}/groups", headers=self.headers)
                 if resp.status_code >= 400 or not resp.content:
+                    err_msg = ""
+                    try:
+                        err_msg = str((resp.json() or {}).get("message") or "")
+                    except Exception:
+                        err_msg = resp.text[:200] if resp.text else ""
+                    if "not started" in err_msg.lower() or "disconnected" in err_msg.lower():
+                        return {"error": "session_not_started", "detail": err_msg}
                     return None
                 groups = resp.json()
                 if not isinstance(groups, list):
@@ -320,34 +327,39 @@ class OpenWAClient:
             except Exception:
                 return None
 
-            # 1. Exact invite-code check on already-joined groups (read-only, never joins)
-            if want_code:
-                for g in groups:
-                    if not isinstance(g, dict):
-                        continue
-                    gid = str(g.get("id") or "").strip()
-                    if not gid.endswith("@g.us"):
-                        continue
-                    try:
-                        ic_resp = await client.get(
-                            f"{self.base_url}/sessions/{ref}/groups/{gid}/invite-code",
-                            headers=self.headers,
-                        )
-                        if ic_resp.status_code < 400 and ic_resp.content:
-                            ic_data = ic_resp.json() or {}
-                            if str(ic_data.get("inviteCode") or "").strip() == want_code:
-                                return {"id": gid, "name": str(g.get("name") or ""), "matched_by": "invite_code"}
-                    except Exception:
-                        continue
+            joined_by_id: Dict[str, Dict[str, Any]] = {}
+            for g in groups:
+                if not isinstance(g, dict):
+                    continue
+                gid = str(g.get("id") or "").strip()
+                if gid.endswith("@g.us"):
+                    joined_by_id[gid] = g
 
-            # 2. Fallback: normalized group name match on already-joined groups
+            # 1. Exact invite-code lookup via read-only /groups/join-info (1 call, never joins, avoids 429)
+            if want_code:
+                try:
+                    ji_resp = await client.get(
+                        f"{self.base_url}/sessions/{ref}/groups/join-info",
+                        params={"code": want_code},
+                        headers=self.headers,
+                    )
+                    if ji_resp.status_code < 400 and ji_resp.content:
+                        ji_data = ji_resp.json() or {}
+                        gid = str(ji_data.get("id") or "").strip()
+                        if gid and gid in joined_by_id:
+                            return {
+                                "id": gid,
+                                "name": str(joined_by_id[gid].get("name") or ji_data.get("name") or ""),
+                                "matched_by": "invite_code",
+                            }
+                except Exception:
+                    pass
+
+            # 2. Fallback: normalized group name match on already-joined groups (in-memory, 0 extra calls)
             if want_name:
-                for g in groups:
-                    if not isinstance(g, dict):
-                        continue
-                    gid = str(g.get("id") or "").strip()
+                for gid, g in joined_by_id.items():
                     gname = re.sub(r"[^a-z0-9]+", " ", str(g.get("name") or "").lower()).strip()
-                    if gid.endswith("@g.us") and (gname == want_name or want_name in gname or gname in want_name):
+                    if gname == want_name or want_name in gname or gname in want_name:
                         return {"id": gid, "name": str(g.get("name") or ""), "matched_by": "group_name"}
 
         return None

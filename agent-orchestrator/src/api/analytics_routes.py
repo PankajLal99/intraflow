@@ -791,6 +791,7 @@ async def retry_delivery_message(
 
     client = OpenWAClient()
     target_to = str(meta.get("group_jid") or "").strip()
+    session_not_started = False
     if not target_to and (meta.get("group_link") or meta.get("group_name")):
         resolved = await client.resolve_joined_group_by_invite(
             session.session_id,
@@ -800,9 +801,21 @@ async def retry_delivery_message(
         if resolved and resolved.get("id"):
             target_to = str(resolved["id"])
             meta["group_jid"] = target_to
+        elif resolved and resolved.get("error") == "session_not_started":
+            session_not_started = True
     phone_fallback = user.phone_number or user.whatsapp_id or ""
     if not target_to and phone_fallback and "chat.whatsapp.com" not in phone_fallback:
         target_to = phone_fallback
+
+    if session_not_started and not target_to:
+        meta["openwa_note"] = "group: WhatsApp session is disconnected / not started"
+        msg.extra_metadata = meta
+        flag_modified(msg, "extra_metadata")
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="WhatsApp session is disconnected / not started in OpenWA. Please start or reconnect the session.",
+        )
 
     if not target_to or "chat.whatsapp.com" in target_to:
         meta["openwa_note"] = "group: session not in group (auto-join disabled)"

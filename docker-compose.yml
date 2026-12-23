@@ -10,6 +10,7 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=2785
+      - AUTO_START_SESSIONS=true
       - DATABASE_TYPE=postgres
       - DATABASE_HOST=postgres
       - DATABASE_PORT=5432

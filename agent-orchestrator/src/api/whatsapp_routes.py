@@ -1031,6 +1031,13 @@ async def check_group_invite_membership(
             "matched_by": matched.get("matched_by") or "invite_code",
             "message": "WhatsApp number is in the group and Group ID was extracted.",
         }
+    if matched and matched.get("error") == "session_not_started":
+        return {
+            "is_member": False,
+            "group_jid": "",
+            "group_name": request.group_name,
+            "message": "WhatsApp session is disconnected / not started in OpenWA. Please start or reconnect the session.",
+        }
     return {
         "is_member": False,
         "group_jid": "",
@@ -1173,6 +1180,7 @@ async def dispatch_whatsapp_group_event(
         resolved_group_target = target if is_group_target else ""
         inv_link = str((matched_saved or {}).get("invite_link") or request.group_link or "").strip()
 
+        session_not_started = False
         if not resolved_group_target and (inv_link or request.group_name):
             matched_joined = await OpenWAClient().resolve_joined_group_by_invite(
                 openwa_session_id,
@@ -1181,6 +1189,8 @@ async def dispatch_whatsapp_group_event(
             )
             if matched_joined and matched_joined.get("id"):
                 resolved_group_target = str(matched_joined["id"])
+            elif matched_joined and matched_joined.get("error") == "session_not_started":
+                session_not_started = True
 
         if resolved_group_target:
             ok = await queue_openwa_outbound({
@@ -1196,6 +1206,8 @@ async def dispatch_whatsapp_group_event(
                 queued_targets.append(resolved_group_target)
             else:
                 queue_errors.append("group: Redis queue unavailable")
+        elif session_not_started:
+            queue_errors.append("group: WhatsApp session is disconnected / not started")
         elif inv_link and "chat.whatsapp.com" in inv_link:
             queue_errors.append("group: session not in group (auto-join disabled)")
         else:
