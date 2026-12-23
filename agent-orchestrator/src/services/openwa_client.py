@@ -296,6 +296,26 @@ class OpenWAClient:
                 pass
         return None
 
+    async def get_group_info(self, session_id: str, group_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch metadata/settings (including isReadOnly / announce) for a single @g.us group."""
+        gid = (group_id or "").strip()
+        if not gid.endswith("@g.us"):
+            return None
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            ref = await self._resolve_session_ref(client, session_id)
+            try:
+                resp = await client.get(
+                    f"{self.base_url}/sessions/{ref}/groups/{gid}",
+                    headers=self.headers,
+                )
+                if resp.status_code < 400 and resp.content:
+                    data = resp.json()
+                    if isinstance(data, dict):
+                        return data
+            except Exception:
+                pass
+        return None
+
     async def resolve_joined_group_by_invite(
         self,
         session_id: str,

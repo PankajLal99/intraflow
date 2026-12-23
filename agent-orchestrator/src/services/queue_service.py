@@ -1104,6 +1104,10 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
             if to not in joined_ids:
                 logger.info("OpenWA outbound skipped: session %s is not a member of group %s", session_id, to)
                 return False
+        group_info = await openwa.get_group_info(session_id, to)
+        if group_info and group_info.get("isReadOnly") is True:
+            logger.warning("OpenWA outbound skipped: group %s is admin-only (isReadOnly=True) for session %s", to, session_id)
+            return False
 
     # Random human reaction/think delay before starting to type
     await asyncio.sleep(random.uniform(0.8, 4.2))

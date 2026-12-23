@@ -1193,19 +1193,27 @@ async def dispatch_whatsapp_group_event(
                 session_not_started = True
 
         if resolved_group_target:
-            ok = await queue_openwa_outbound({
-                "session_id": openwa_session_id,
-                "to": resolved_group_target,
-                "invite_link": "",
-                "text": request.message,
-                "image_base64": request.image_base64 or "",
-                "image_filename": request.image_filename or "invoice.png",
-                "event_type": request.event_type,
-            })
-            if ok:
-                queued_targets.append(resolved_group_target)
+            group_read_only = False
+            if resolved_group_target.endswith("@g.us"):
+                g_info = await OpenWAClient().get_group_info(openwa_session_id, resolved_group_target)
+                if g_info and g_info.get("isReadOnly") is True:
+                    group_read_only = True
+            if group_read_only:
+                queue_errors.append("group: admin-only group and our WhatsApp number is not an admin")
             else:
-                queue_errors.append("group: Redis queue unavailable")
+                ok = await queue_openwa_outbound({
+                    "session_id": openwa_session_id,
+                    "to": resolved_group_target,
+                    "invite_link": "",
+                    "text": request.message,
+                    "image_base64": request.image_base64 or "",
+                    "image_filename": request.image_filename or "invoice.png",
+                    "event_type": request.event_type,
+                })
+                if ok:
+                    queued_targets.append(resolved_group_target)
+                else:
+                    queue_errors.append("group: Redis queue unavailable")
         elif session_not_started:
             queue_errors.append("group: WhatsApp session is disconnected / not started")
         elif inv_link and "chat.whatsapp.com" in inv_link:
