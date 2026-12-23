@@ -1091,7 +1091,8 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
         message_queue_counter.labels(status="openwa_outbound_rate_capped").inc()
         return False
 
-    text = "" if image_base64 else await rephrase_openwa_text(str(job.get("text") or ""), str(job.get("event_type") or ""))
+    raw_text = str(job.get("text") or "").strip()
+    text = raw_text if image_base64 else await rephrase_openwa_text(raw_text, str(job.get("event_type") or ""))
 
     openwa = OpenWAClient()
     if not to:
@@ -1121,7 +1122,7 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
             to=to,
             image_base64=image_base64,
             filename=image_filename,
-            caption="",
+            caption=text,
         )
     else:
         await openwa.send_text_message(session_id=session_id, to=to, text=text)
