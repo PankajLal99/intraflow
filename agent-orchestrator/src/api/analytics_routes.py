@@ -827,6 +827,19 @@ async def retry_delivery_message(
             detail="WhatsApp number is not in this group yet. Add our number to the group and retry.",
         )
 
+    if target_to.endswith("@g.us"):
+        g_info = await client.get_group_info(session.session_id, target_to)
+        if g_info and g_info.get("isReadOnly") is True:
+            meta["status"] = "failed"
+            meta["openwa_note"] = "group: admin-only group and our WhatsApp number is not an admin"
+            msg.extra_metadata = meta
+            flag_modified(msg, "extra_metadata")
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Group is admin-only and our WhatsApp number is not an admin. Make our number an admin and retry.",
+            )
+
     text_body = (msg.content or "").strip()
     if not text_body:
         raise HTTPException(
