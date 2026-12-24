@@ -272,6 +272,7 @@ async def login(
         if (
             user.phone_verified_at
             and user.phone_number
+            and bool(settings.OPENWA_OTP_SESSION_ID)
             and not (tenant.context or {}).get("admin_verified_bypass")
         ):
             await send_phone_otp(str(user.id), user.phone_number)
@@ -340,6 +341,11 @@ async def request_phone_verification(
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    if not settings.OPENWA_OTP_SESSION_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WhatsApp verification is temporarily disabled until the platform sender is connected.",
+        )
     user = await db.get(TenantUser, UUID(current_user["user_id"]))
     phone = normalize_phone(request.phone_number)
     await enforce_auth_rate_limit(http_request, phone, "phone_otp_request", 3, 600)
@@ -383,6 +389,9 @@ async def two_factor_status(current_user: dict = Depends(get_current_user), db: 
         "phone_number": user.phone_number if user else None,
         "phone_verified_at": user.phone_verified_at.isoformat() if user and user.phone_verified_at else None,
         "admin_verified_bypass": bool((tenant.context or {}).get("admin_verified_bypass")) if tenant else False,
+        "phone_verification_configured": bool(settings.OPENWA_OTP_SESSION_ID),
+        "phone_verification_required": bool(settings.OPENWA_OTP_SESSION_ID)
+        and not bool((tenant.context or {}).get("admin_verified_bypass")),
     }
 
 

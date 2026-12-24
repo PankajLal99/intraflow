@@ -71,6 +71,7 @@ export default function OnboardingPage() {
   const [phoneSent, setPhoneSent] = useState(false)
   const [phoneVerified, setPhoneVerified] = useState(false)
   const [adminVerifiedBypass, setAdminVerifiedBypass] = useState(false)
+  const [phoneVerificationRequired, setPhoneVerificationRequired] = useState(false)
   const [phoneBusy, setPhoneBusy] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -115,6 +116,7 @@ export default function OnboardingPage() {
         setPhone(response.data.phone_number || phone)
         setPhoneVerified(Boolean(response.data.phone_verified_at))
         setAdminVerifiedBypass(Boolean(response.data.admin_verified_bypass))
+        setPhoneVerificationRequired(Boolean(response.data.phone_verification_required))
       })
       .catch(() => {})
   }, [router])
@@ -317,13 +319,19 @@ export default function OnboardingPage() {
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Verified contact</p>
               <h2 className="mt-1 text-lg font-semibold text-gray-900">
-                {phoneVerified ? 'WhatsApp number verified' : 'Verify the WhatsApp number'}
+                {phoneVerified
+                  ? 'WhatsApp number verified'
+                  : phoneVerificationRequired
+                    ? 'Verify the WhatsApp number'
+                    : 'WhatsApp verification temporarily skipped'}
               </h2>
               <p className="mt-1 text-sm text-gray-600">
-                We send a free 6-digit OTP through the already-connected OpenWA gateway. This number is kept with your account for login verification and support.
+                {phoneVerificationRequired
+                  ? 'We send a free 6-digit OTP through the already-connected OpenWA gateway. This number is kept with your account for login verification and support.'
+                  : 'No IntraFlow platform sender number is connected yet. You can finish onboarding now; verification will switch on automatically once the sender is configured.'}
               </p>
             </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:max-w-lg sm:flex-row">
+            {phoneVerificationRequired && <div className="flex min-w-0 flex-1 flex-col gap-2 sm:max-w-lg sm:flex-row">
               <input
                 type="tel"
                 value={phone}
@@ -337,9 +345,9 @@ export default function OnboardingPage() {
                   {phoneBusy ? 'Sending…' : 'Send OTP'}
                 </button>
               )}
-            </div>
+            </div>}
           </div>
-          {phoneSent && !phoneVerified && (
+          {phoneVerificationRequired && phoneSent && !phoneVerified && (
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
               <input
                 value={phoneOtp}
@@ -354,9 +362,9 @@ export default function OnboardingPage() {
               </button>
             </div>
           )}
-          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+          {phoneVerificationRequired && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
             <strong>Use your established WhatsApp number.</strong> The verification OTP is sent by IntraFlow’s connected OpenWA platform session. We do not create or replace your WhatsApp account. Keep Linked Devices active, avoid spam, and never share the code or pairing QR.
-          </div>
+          </div>}
         </section>
 
         {error && (
@@ -435,11 +443,11 @@ export default function OnboardingPage() {
           <button
             type="button"
             onClick={choose}
-            disabled={!selected || busy || (!phoneVerified && !adminVerifiedBypass)}
+            disabled={!selected || busy || (phoneVerificationRequired && !phoneVerified && !adminVerifiedBypass)}
             className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg bg-gray-900 px-5 text-sm font-medium text-white hover:bg-gray-800 disabled:bg-gray-300"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
-            {busy ? 'Saving…' : !phoneVerified && !adminVerifiedBypass ? 'Verify phone to continue' : current && selected === current ? 'Keep this' : 'Continue'}
+            {busy ? 'Saving…' : phoneVerificationRequired && !phoneVerified && !adminVerifiedBypass ? 'Verify phone to continue' : current && selected === current ? 'Keep this' : 'Continue'}
           </button>
         </div>
       </div>
