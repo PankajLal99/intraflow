@@ -33,6 +33,29 @@ def test_customer_override_preserves_custom_limit():
     assert message_limits_for_tenant(tenant)["max_messages_per_month"] == 1500
 
 
+def test_existing_custom_plan_keeps_contract_limit_and_rates():
+    from src.api.analytics_routes import get_pricing_model
+
+    tenant = Tenant(
+        plan=TenantPlan.BUSINESS,
+        max_messages_per_month=50000,
+        context={
+            "billing_mode": "custom",
+            "custom_plan_label": "Manish Traders Custom",
+            "custom_first_message_rate_inr": 0.40,
+            "custom_repeat_message_rate_inr": 0.25,
+            "custom_ai_run_rate_inr": 0.30,
+        },
+    )
+    limits = message_limits_for_tenant(tenant)
+    pricing = get_pricing_model(tenant)
+    assert limits["max_messages_per_month"] == 50000
+    assert pricing["is_custom"] is True
+    assert pricing["openwa_per_msg_inr"] == 0.40
+    assert pricing["openwa_repeat_msg_inr"] == 0.25
+    assert pricing["ai_run_inr"] == 0.30
+
+
 @pytest.mark.asyncio
 async def test_test_messages_are_excluded_from_live_usage():
     class Result:

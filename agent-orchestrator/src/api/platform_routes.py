@@ -84,7 +84,7 @@ def _client_row(tenant: Tenant, team: int, workflows: int, conversations: int, m
         "slug": tenant.slug,
         "email": tenant.email,
         "plan": plan_value(tenant.plan),
-        "plan_label": plan_label(tenant.plan),
+        "plan_label": str((tenant.context or {}).get("custom_plan_label") or "Custom") if (tenant.context or {}).get("billing_mode") == "custom" else plan_label(tenant.plan),
         "status": _enum_value(tenant.status),
         "max_workflows": tenant.max_workflows,
         "included_messages_per_month": limits["included_messages_per_month"],

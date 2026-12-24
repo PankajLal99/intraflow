@@ -71,6 +71,10 @@ export type PricingModel = {
   billing_basis: string
   openwa_per_msg_inr: number
   openwa_per_msg_usd: number
+  openwa_repeat_msg_inr?: number
+  openwa_repeat_msg_usd?: number
+  is_custom?: boolean
+  plan_label?: string | null
   ai_run_inr: number
   ai_run_usd: number
   meta_utility_inr: number
@@ -298,10 +302,12 @@ export default function PricingUsageView({
             <div>
               <h2 className="font-semibold text-slate-950">Your plan</h2>
               <p className="mt-1 text-xs text-slate-500">
-                Free during launch: no platform fee, message fee, or AI-run fee for now.
+                {pricingModel.is_custom
+                  ? `${pricingModel.plan_label || 'Custom'} legacy contract: usage is charged at the agreed message and AI rates.`
+                  : 'Free during launch: no platform fee, message fee, or AI-run fee for now.'}
               </p>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
+            {!pricingModel.is_custom ? <div className="flex flex-col gap-2 sm:flex-row">
               <select
                 value={selectedPlan}
                 onChange={(event) => setSelectedPlan(event.target.value)}
@@ -321,7 +327,11 @@ export default function PricingUsageView({
               >
                 {planBusy ? 'Saving…' : 'Change plan'}
               </button>
-            </div>
+            </div> : (
+              <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
+                {pricingModel.plan_label || 'Custom'} plan
+              </span>
+            )}
           </div>
           {planNotice && <p className="mt-3 text-xs text-slate-700">{planNotice}</p>}
         </section>
@@ -372,13 +382,15 @@ export default function PricingUsageView({
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="rounded-lg bg-white p-3 border border-emerald-100">
-            <div className="text-gray-500">Message overage</div>
+            <div className="text-gray-500">{pricingModel.is_custom ? 'First / repeat message' : 'Message overage'}</div>
             <div className="text-base font-bold text-emerald-700 mt-0.5">
-              {fmtInr(pricingModel.openwa_per_msg_inr)} <span className="text-xs font-normal text-gray-500">/ message</span>
+              {fmtInr(pricingModel.openwa_per_msg_inr)}
+              {pricingModel.is_custom && <> / {fmtInr(pricingModel.openwa_repeat_msg_inr || 0)}</>}
+              <span className="text-xs font-normal text-gray-500"> {pricingModel.is_custom ? 'same target/day' : '/ message'}</span>
             </div>
           </div>
           <div className="rounded-lg bg-white p-3 border border-emerald-100">
-            <div className="text-gray-500">AI run overage</div>
+            <div className="text-gray-500">{pricingModel.is_custom ? 'AI run rate' : 'AI run overage'}</div>
             <div className="text-base font-bold text-emerald-700 mt-0.5">
               {fmtInr(pricingModel.ai_run_inr)} <span className="text-xs font-normal text-gray-500">/ AI run</span>
             </div>
@@ -495,7 +507,9 @@ export default function PricingUsageView({
       )}
 
       <p className="text-xs text-gray-500 pt-2">
-        Platform access and usage are free during the current launch period. Included unit limits still apply.{' '}
+        {pricingModel.is_custom
+          ? 'This workspace uses its custom legacy usage contract; public launch pricing does not replace it.'
+          : 'Platform access and usage are free during the current launch period. Included unit limits still apply.'}{' '}
         <a href="/privacy-policy#honest-pricing" className="underline hover:text-gray-700">
           Learn more
         </a>

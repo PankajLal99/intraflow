@@ -406,9 +406,14 @@ async def resolve_flagged_conversation(
 
 
 OPENWA_MSG_INR = 0.00  # Free launch period
+CUSTOM_OPENWA_FIRST_MSG_INR = 0.40
+CUSTOM_OPENWA_REPEAT_MSG_INR = 0.25
+CUSTOM_OPENWA_LEGACY_MSG_INR = 0.30
+CUSTOM_PRICING_V2_START_DATE = "2026-12-24"
 INTERNAL_GATEWAY_MSG_INR = 0.05
 INTERNAL_SERVER_MSG_INR = 0.05
 AI_RUN_INR = 0.00
+CUSTOM_AI_RUN_INR = 0.30
 META_UTILITY_INR = 0.1150
 META_MARKETING_INR = 0.8631
 USD_INR_RATE = 85.0
@@ -418,14 +423,22 @@ def _to_usd(inr: float) -> float:
     return round(inr / USD_INR_RATE, 4)
 
 
-def get_pricing_model() -> dict:
-    return {
+def get_pricing_model(tenant: Tenant | None = None) -> dict:
+    custom = bool(tenant and (tenant.context or {}).get("billing_mode") == "custom")
+    message_rate = float((tenant.context or {}).get("custom_first_message_rate_inr", CUSTOM_OPENWA_FIRST_MSG_INR)) if custom else OPENWA_MSG_INR
+    repeat_rate = float((tenant.context or {}).get("custom_repeat_message_rate_inr", CUSTOM_OPENWA_REPEAT_MSG_INR)) if custom else 0.0
+    ai_rate = float((tenant.context or {}).get("custom_ai_run_rate_inr", CUSTOM_AI_RUN_INR)) if custom else AI_RUN_INR
+    model = {
         "provider": "IntraFlow WhatsApp + AI",
-        "billing_basis": "Free launch period with transparent allowances",
-        "openwa_per_msg_inr": OPENWA_MSG_INR,
-        "openwa_per_msg_usd": _to_usd(OPENWA_MSG_INR),
-        "ai_run_inr": AI_RUN_INR,
-        "ai_run_usd": _to_usd(AI_RUN_INR),
+        "billing_basis": "Custom legacy usage contract" if custom else "Free launch period with transparent allowances",
+        "is_custom": custom,
+        "plan_label": str((tenant.context or {}).get("custom_plan_label") or "Custom") if custom else None,
+        "openwa_per_msg_inr": message_rate,
+        "openwa_per_msg_usd": _to_usd(message_rate),
+        "openwa_repeat_msg_inr": repeat_rate,
+        "openwa_repeat_msg_usd": _to_usd(repeat_rate),
+        "ai_run_inr": ai_rate,
+        "ai_run_usd": _to_usd(ai_rate),
         "meta_utility_inr": META_UTILITY_INR,
         "meta_utility_usd": _to_usd(META_UTILITY_INR),
         "meta_marketing_inr": META_MARKETING_INR,
@@ -458,6 +471,7 @@ def get_pricing_model() -> dict:
             "AI Workflows & Replies (LangGraph + Parent Guard + MCP tools) can be enabled on any chat or group.",
         ],
     }
+    return model
 
 
 async def build_tenant_pricing_report(
@@ -469,6 +483,12 @@ async def build_tenant_pricing_report(
     safe_days = max(1, min(int(days or 30), 90))
     since = datetime.utcnow() - timedelta(days=safe_days - 1)
     since_day = since.replace(hour=0, minute=0, second=0, microsecond=0)
+    tenant = await db.get(Tenant, tenant_id)
+    custom_billing = bool(tenant and (tenant.context or {}).get("billing_mode") == "custom")
+    billing_context = dict((tenant.context if tenant else None) or {})
+    first_message_rate = float(billing_context.get("custom_first_message_rate_inr", CUSTOM_OPENWA_FIRST_MSG_INR))
+    repeat_message_rate = float(billing_context.get("custom_repeat_message_rate_inr", CUSTOM_OPENWA_REPEAT_MSG_INR))
+    ai_rate = float(billing_context.get("custom_ai_run_rate_inr", CUSTOM_AI_RUN_INR)) if custom_billing else AI_RUN_INR
 
     msg_rows = (
         await db.execute(
@@ -541,6 +561,8 @@ async def build_tenant_pricing_report(
                 "outbound_messages": 0,
                 "inbound_messages": 0,
                 "targets": set(),
+                "outbound_targets": set(),
+                "openwa_inr": 0.0,
                 "groups": {},
             },
         )
@@ -549,6 +571,17 @@ async def build_tenant_pricing_report(
             day_bucket["inbound_messages"] += 1
         else:
             day_bucket["outbound_messages"] += 1
+            if custom_billing:
+                if day_str < CUSTOM_PRICING_V2_START_DATE:
+                    message_rate = CUSTOM_OPENWA_LEGACY_MSG_INR
+                elif target_key in day_bucket["outbound_targets"]:
+                    message_rate = repeat_message_rate
+                else:
+                    message_rate = first_message_rate
+                    day_bucket["outbound_targets"].add(target_key)
+                day_bucket["openwa_inr"] += message_rate
+            else:
+                message_rate = 0.0
         day_bucket["targets"].add(target_key)
 
         g_key = (target, wa_id or "", ev_type, direction or "outbound")
@@ -560,9 +593,11 @@ async def build_tenant_pricing_report(
                 "event_type": ev_type,
                 "direction": direction or "outbound",
                 "count": 0,
+                "total_inr": 0.0,
             },
         )
         g_bucket["count"] += 1
+        g_bucket["total_inr"] += message_rate if direction != "inbound" else 0.0
 
     for d_str, ai_cnt in ai_by_day.items():
         if d_str not in days_map:
@@ -572,6 +607,8 @@ async def build_tenant_pricing_report(
                 "outbound_messages": 0,
                 "inbound_messages": 0,
                 "targets": set(),
+                "outbound_targets": set(),
+                "openwa_inr": 0.0,
                 "groups": {},
             }
 
@@ -580,12 +617,13 @@ async def build_tenant_pricing_report(
     tot_out = 0
     tot_in = 0
     tot_ai = 0
+    sum_openwa_inr = 0.0
 
     for d_str in sorted(days_map.keys(), reverse=True):
         b = days_map[d_str]
         ai_runs = ai_by_day.get(d_str, 0)
-        openwa_inr = round(b["outbound_messages"] * OPENWA_MSG_INR, 2)
-        ai_inr = round(ai_runs * AI_RUN_INR, 2)
+        openwa_inr = round(b["openwa_inr"], 2)
+        ai_inr = round(ai_runs * ai_rate, 2)
         total_inr = round(openwa_inr + ai_inr, 2)
         meta_inr = round(b["outbound_messages"] * META_MARKETING_INR, 2)
         savings_inr = round(max(0.0, meta_inr - openwa_inr), 2)
@@ -594,7 +632,7 @@ async def build_tenant_pricing_report(
         breakdown = []
         for g in sorted(b["groups"].values(), key=lambda x: (-x["count"], x["target"])):
             billable = g["count"] if g["direction"] != "inbound" else 0
-            g_inr = round(billable * OPENWA_MSG_INR, 2)
+            g_inr = round(float(g.pop("total_inr", 0.0)) if billable else 0.0, 2)
             g_meta_inr = round(billable * META_MARKETING_INR, 2)
             breakdown.append(
                 {
@@ -610,6 +648,7 @@ async def build_tenant_pricing_report(
         tot_out += b["outbound_messages"]
         tot_in += b["inbound_messages"]
         tot_ai += ai_runs
+        sum_openwa_inr += openwa_inr
 
         daily.append(
             {
@@ -635,12 +674,11 @@ async def build_tenant_pricing_report(
             }
         )
 
-    sum_openwa_inr = round(tot_out * OPENWA_MSG_INR, 2)
-    sum_ai_inr = round(tot_ai * AI_RUN_INR, 2)
+    sum_openwa_inr = round(sum_openwa_inr, 2)
+    sum_ai_inr = round(tot_ai * ai_rate, 2)
     sum_total_inr = round(sum_openwa_inr + sum_ai_inr, 2)
     sum_meta_inr = round(tot_out * META_MARKETING_INR, 2)
     sum_savings_inr = round(max(0.0, sum_meta_inr - sum_openwa_inr), 2)
-    tenant = await db.get(Tenant, tenant_id)
     plan_id = plan_value(tenant.plan) if tenant else "starter"
     if plan_id == "business":
         plan_id = "professional"
@@ -657,9 +695,15 @@ async def build_tenant_pricing_report(
     hard_limit = limits["max_messages_per_month"]
     billable_units = tot_out
     overage_units = max(0, billable_units - included_messages) if included_messages is not None else 0
-    overage_inr = round(overage_units * OPENWA_MSG_INR, 2)
+    overage_inr = 0.0 if custom_billing else round(overage_units * OPENWA_MSG_INR, 2)
     monthly_inr = plan["monthly_inr"]
-    estimated_invoice_inr = round(monthly_inr + overage_inr, 2) if monthly_inr is not None else None
+    estimated_invoice_inr = (
+        sum_total_inr
+        if custom_billing
+        else round(monthly_inr + overage_inr, 2)
+        if monthly_inr is not None
+        else None
+    )
 
     return {
         "days": safe_days,
@@ -717,8 +761,8 @@ async def workspace_pricing_usage(
         "max_messages_per_month": 150,
     }
     return {
-        "pricing_model": get_pricing_model(),
-        "current_plan": tenant.plan.value if tenant and tenant.plan else "free",
+        "pricing_model": get_pricing_model(tenant),
+        "current_plan": "custom" if tenant and (tenant.context or {}).get("billing_mode") == "custom" else tenant.plan.value if tenant and tenant.plan else "free",
         "included_messages": limits["included_messages_per_month"],
         "additional_messages": limits["additional_messages_per_month"],
         "hard_message_limit": limits["max_messages_per_month"],

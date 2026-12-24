@@ -119,7 +119,7 @@ def _auth_payload(
         "name": tenant.name,
         "slug": tenant.slug,
         "plan": tenant.plan.value,
-        "plan_label": plan_label(tenant.plan),
+        "plan_label": str((tenant.context or {}).get("custom_plan_label") or "Custom") if (tenant.context or {}).get("billing_mode") == "custom" else plan_label(tenant.plan),
         "status": tenant.status.value,
         "use_case": (tenant.context or {}).get("use_case") or None,
         "use_case_name": (tenant.context or {}).get("use_case_name") or None,

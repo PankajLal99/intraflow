@@ -10,6 +10,15 @@ from src.database.models import Conversation, Message, Tenant
 
 
 def message_limits_for_tenant(tenant: Tenant) -> dict:
+    context = dict(tenant.context or {})
+    if context.get("billing_mode") == "custom":
+        included = int(context.get("custom_included_messages") or tenant.max_messages_per_month or 0)
+        additional = int(context.get("custom_additional_messages") or 0)
+        return {
+            "included_messages_per_month": included,
+            "additional_messages_per_month": additional,
+            "max_messages_per_month": included + additional,
+        }
     plan_name = plan_value(tenant.plan)
     if plan_name == "business":
         plan_name = "professional"

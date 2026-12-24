@@ -52,7 +52,7 @@ def _payload(user: TenantUser, tenant: Tenant, impersonated_by: str | None = Non
             "name": tenant.name,
             "slug": tenant.slug,
             "plan": plan_value(tenant.plan),
-            "plan_label": plan_label(tenant.plan),
+            "plan_label": str(ctx.get("custom_plan_label") or "Custom") if ctx.get("billing_mode") == "custom" else plan_label(tenant.plan),
             "status": tenant.status.value if hasattr(tenant.status, "value") else str(tenant.status),
             "max_workflows": tenant.max_workflows,
             "included_messages_per_month": limits["included_messages_per_month"],
