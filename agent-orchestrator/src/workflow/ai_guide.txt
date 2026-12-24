@@ -4,7 +4,7 @@ How the runner executes your graph:
 - Incoming messages start at the single `trigger` node and follow `edges` from `source` to `target`.
 - Allowed `type` values:
   - `trigger`: Entry point (`data.label` describes what customer message starts the flow).
-  - `condition`: Branches (`edges[0]` = YES branch, `edges[1]` = NO branch). Set `data.condition_mode`: `"keywords"` and `data.condition`: comma-separated keywords (e.g. `"order, ord-, track, status"`).
+  - `condition`: Write `data.yes_condition` and `data.no_condition` as plain English and set `data.condition_mode` to `"ai_prompt"`. AI interprets both rules; if neither matches, the flow stops as `unmatched`. Name each path with `data.yes_label` and `data.no_label`.
   - `menu`: Sends `data.message` with interactive `data.options` (list of 2-4 button labels) and `data.wait_for_reply`: `true` to pause until the customer replies.
   - `action`: Deterministic step in `data.action` (`"lookup_order"`, `"save_lead"`, `"handoff"`, `"cart_add"`, `"cart_view"`, `"cart_submit"`, `"notify_master"`).
   - `agent`: Grounded AI specialist (`data.agent_type` in `"product_search"`, `"order_management"`, `"customer_support"`). Generates the reply directly — do NOT chain a redundant static `message` node after an `agent` or `action` node!
@@ -13,7 +13,7 @@ How the runner executes your graph:
 
 Rules:
 - Exactly one `trigger` node with no incoming edges.
-- `condition` nodes have 2 outgoing edges (first = yes, second = no). Other nodes have at most 1 outgoing edge.
+- `condition` nodes have 2 outgoing edges with explicit `"branch": "yes"` and `"branch": "no"`. Never rely on edge order. Other nodes have at most 1 outgoing edge.
 - Never include off-topic coding, trivia, or non-business content.
 
 Return ONE JSON object only:
@@ -22,13 +22,13 @@ Return ONE JSON object only:
   "description": "One sentence describing the workflow purpose.",
   "nodes": [
     {"id": "start", "type": "trigger", "data": {"label": "Incoming WhatsApp inquiry"}},
-    {"id": "check_order", "type": "condition", "data": {"label": "Order tracking?", "condition": "order, ord-, track, delivery", "condition_mode": "keywords"}},
+    {"id": "check_order", "type": "condition", "data": {"label": "Route the request", "yes_condition": "The customer is asking about an order, tracking, delivery, or order status", "no_condition": "The customer wants support, a complaint response, a refund, or general help", "yes_label": "Order question", "no_label": "General support", "condition_mode": "ai_prompt"}},
     {"id": "lookup", "type": "action", "data": {"label": "Check Order Status", "action": "lookup_order"}},
     {"id": "support", "type": "agent", "data": {"label": "Customer Support Specialist", "agent_type": "customer_support"}}
   ],
   "edges": [
     {"source": "start", "target": "check_order"},
-    {"source": "check_order", "target": "lookup"},
-    {"source": "check_order", "target": "support"}
+    {"source": "check_order", "target": "lookup", "branch": "yes"},
+    {"source": "check_order", "target": "support", "branch": "no"}
   ]
 }

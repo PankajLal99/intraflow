@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react'
 import axios from 'axios'
-import { CheckCircle2, Clock, FileText, Plus, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react'
+import { CheckCircle2, Plus, RefreshCw, Sparkles } from 'lucide-react'
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -22,16 +22,11 @@ interface WaTemplate {
 }
 
 function statusBadge(status?: string) {
-  const s = (status || 'LOCAL_DRAFT').toUpperCase()
-  if (s === 'APPROVED') return { cls: 'bg-emerald-100 text-emerald-800 border-emerald-200', Icon: CheckCircle2, label: 'Approved' }
-  if (s === 'PENDING' || s === 'IN_APPEAL') return { cls: 'bg-amber-100 text-amber-800 border-amber-200', Icon: Clock, label: 'Pending Meta Review' }
-  if (s === 'REJECTED') return { cls: 'bg-red-100 text-red-800 border-red-200', Icon: ShieldAlert, label: 'Rejected' }
-  return { cls: 'bg-slate-100 text-slate-700 border-slate-200', Icon: FileText, label: 'Local Draft' }
+  return { cls: 'bg-emerald-100 text-emerald-800 border-emerald-200', Icon: CheckCircle2, label: status === 'BUILTIN' ? 'Ready' : 'OpenWA Ready' }
 }
 
 export default function TemplatesPage() {
   const [templates, setTemplates] = useState<WaTemplate[]>([])
-  const [source, setSource] = useState('')
   const [selected, setSelected] = useState<WaTemplate | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -55,10 +50,9 @@ export default function TemplatesPage() {
       const res = await axios.get(`${API}/api/v1/whatsapp/templates`, { headers: headers() })
       const list = (res.data.templates || []) as WaTemplate[]
       setTemplates(list)
-      setSource(res.data.source || 'builtin')
       if (list.length > 0 && !selected) setSelected(list[0])
     } catch {
-      setError('Could not load Meta templates.')
+      setError('Could not load reusable OpenWA messages.')
     } finally {
       setLoading(false)
     }
@@ -87,11 +81,7 @@ export default function TemplatesPage() {
         },
         { headers: headers() }
       )
-      setNotice(
-        res.data.meta_submitted
-          ? `Submitted "${res.data.template.name}" to Meta WABA (status: ${res.data.template.status}).`
-          : res.data.note || `Saved "${res.data.template.name}" locally.`
-      )
+      setNotice(res.data.note || `Saved "${res.data.template.name}" to the OpenWA library.`)
       setName('')
       setHeaderText('')
       await loadTemplates()
@@ -110,8 +100,7 @@ export default function TemplatesPage() {
     try {
       const res = await axios.post(`${API}/api/v1/whatsapp/templates/auto-from-usecase`, {}, { headers: headers() })
       setNotice(
-        `Auto-created ${res.data.count} templates for your use case` +
-          (res.data.meta_submitted > 0 ? ` (${res.data.meta_submitted} submitted to Meta WABA).` : ' (saved locally for preview & workflows).')
+        `Created ${res.data.count} reusable OpenWA messages for your use case.`
       )
       await loadTemplates()
     } catch (err: any) {
@@ -125,9 +114,9 @@ export default function TemplatesPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Meta Templates & Approval</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">OpenWA Message Library</h1>
           <p className="text-slate-600 mt-1 text-sm">
-            Register WhatsApp templates with Meta, track approval status, and preview how they look to customers.
+            Save reusable messages and variables for OpenWA workflows. No approval wait or 24-hour messaging window.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
@@ -138,14 +127,14 @@ export default function TemplatesPage() {
             className="inline-flex items-center justify-center min-h-10 px-4 rounded-lg bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
           >
             <Sparkles className="h-4 w-4 mr-2" />
-            {autoBusy ? 'Generating…' : 'Auto-Create from Use Case'}
+            {autoBusy ? 'Generating…' : 'Generate from Use Case'}
           </button>
           <button
             onClick={loadTemplates}
             className="inline-flex items-center justify-center min-h-10 px-4 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             <RefreshCw className="h-4 w-4 mr-2" />
-            Sync from Meta {source === 'meta' ? '(Connected)' : ''}
+            Refresh OpenWA Library
           </button>
         </div>
       </div>
@@ -159,11 +148,11 @@ export default function TemplatesPage() {
         <form onSubmit={registerTemplate} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3.5 shadow-sm">
           <div className="flex items-center gap-2 font-semibold text-slate-900">
             <Plus className="h-4 w-4 text-blue-600" />
-            Register New Meta Template
+            Create Reusable OpenWA Message
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Template Name</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Message Name</label>
               <input
                 required
                 value={name}
@@ -227,7 +216,7 @@ export default function TemplatesPage() {
             disabled={submitting}
             className="w-full min-h-11 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
           >
-            {submitting ? 'Submitting to Meta…' : 'Submit Template for Meta Approval'}
+            {submitting ? 'Saving…' : 'Save to OpenWA Library'}
           </button>
         </form>
 
@@ -237,7 +226,7 @@ export default function TemplatesPage() {
             <div className="flex items-center justify-between gap-2 mb-3">
               <span className="font-semibold text-slate-900 flex items-center gap-1.5">
                 <Sparkles className="h-4 w-4 text-emerald-600" />
-                Template Preview: {selected?.name || 'Draft'}
+                OpenWA Preview: {selected?.name || 'Draft'}
               </span>
               {selected && (
                 <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusBadge(selected.status).cls}`}>
@@ -272,12 +261,12 @@ export default function TemplatesPage() {
                   )}
                 </div>
               ) : (
-                <p className="text-sm text-slate-500">Select a template below to preview it.</p>
+                <p className="text-sm text-slate-500">Select a saved message below to preview it.</p>
               )}
             </div>
           </div>
           <p className="mt-3 text-xs text-slate-500">
-            Approval flow: <strong>Submit → Pending Meta Review → Approved</strong>. Approved templates can be sent anytime outside the 24-hour WhatsApp window.
+            Saved messages are available inside OpenWA workflow message steps and can be sent immediately.
           </p>
         </div>
       </div>
@@ -285,8 +274,8 @@ export default function TemplatesPage() {
       {/* All Templates Table */}
       <section className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="font-semibold text-slate-900">All Templates ({templates.length})</h2>
-          <span className="text-xs text-slate-500">Click any row to preview</span>
+          <h2 className="font-semibold text-slate-900">All OpenWA Messages ({templates.length})</h2>
+          <span className="text-xs text-slate-500">Click any message to preview</span>
         </div>
         {loading ? (
           <p className="p-6 text-sm text-slate-500">Loading templates…</p>

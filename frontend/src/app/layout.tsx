@@ -7,20 +7,23 @@ const inter = Inter({ subsets: ['latin'] })
 export const metadata: Metadata = {
   metadataBase: new URL('https://intraflow.in'),
   title: {
-    default: 'IntraFlow — AI-Powered WhatsApp Business Workflows & Multi-Agent Automation',
+    default: 'Affordable OpenWA WhatsApp Automation with AI Workflows | IntraFlow',
     template: '%s | IntraFlow',
   },
   description:
-    'Build, deploy, and monitor AI-powered WhatsApp Business workflows, Meta templates, live agent orchestration, and MCP-connected customer automation.',
+    'Automate your paired WhatsApp account with OpenWA, plain-English AI workflows, live testing, and branch traces. Free during launch.',
   keywords: [
     'IntraFlow',
-    'WhatsApp Business automation',
-    'WhatsApp AI agent',
-    'Meta Cloud API',
-    'workflow builder',
-    'MCP agent platform',
-    'customer support automation',
+    'OpenWA WhatsApp automation',
+    'WhatsApp workflow builder',
+    'WhatsApp automation India',
+    'affordable WhatsApp automation',
+    'WhatsApp AI workflow',
+    'OpenWA automation software',
   ],
+  alternates: {
+    canonical: '/',
+  },
   authors: [{ name: 'Intra Techno Solutions', url: 'https://intraflow.in' }],
   creator: 'IntraFlow',
   publisher: 'Intra Techno Solutions',
@@ -41,15 +44,16 @@ export const metadata: Metadata = {
     locale: 'en_IN',
     url: 'https://intraflow.in',
     siteName: 'IntraFlow',
-    title: 'IntraFlow — AI-Powered WhatsApp Business Workflows & Multi-Agent Automation',
+    title: 'Free OpenWA WhatsApp Automation During Launch',
     description:
-      'Multi-tenant WhatsApp Business automation with Parent Agent guardrails, visual workflow builder, Meta templates, and live MCP tool integration.',
+      'Pair WhatsApp with OpenWA, build and test AI workflows, then monitor every reply and delivery from one workspace.',
+    images: [{ url: '/icon.svg', width: 512, height: 512, alt: 'IntraFlow OpenWA WhatsApp automation' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'IntraFlow — AI-Powered WhatsApp Business Automation',
+    title: 'Affordable OpenWA WhatsApp Automation',
     description:
-      'Automate WhatsApp support, catalog inquiries, and order workflows with AI agents and MCP.',
+      'OpenWA pairing, plain-English WhatsApp workflows, live branch testing, and free launch access.',
   },
 }
 

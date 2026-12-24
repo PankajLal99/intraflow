@@ -6,7 +6,7 @@ import Link from 'next/link'
 import axios from 'axios'
 import { 
   MessageCircle, Home, Workflow, BarChart3, Settings, 
-  Users, MessageSquare, LogOut, Menu, X, Bot, FileText, Sparkles, Share2, IndianRupee
+  Users, MessageSquare, LogOut, Menu, X, Bot, FileText, Sparkles, Share2, IndianRupee, BookOpen
 } from 'lucide-react'
 import { planLabel } from '@/lib/workspace'
 
@@ -107,12 +107,14 @@ export default function DashboardLayout({
 
   const navigation = [
     { name: 'Dashboard', href: '/dashboard', icon: Home },
+    { name: 'Workflows', href: '/dashboard/workflows', icon: Workflow },
     { name: 'Delivery Report', href: '/dashboard/delivery-report', icon: BarChart3 },
     { name: 'WhatsApp Chats', href: '/dashboard/conversations', icon: MessageSquare },
     { name: 'WhatsApp QR', href: '/dashboard/settings#openwa-qr', icon: MessageCircle },
     { name: 'Groups', href: '/dashboard/groups', icon: Share2 },
     { name: 'Usage & Pricing', href: '/dashboard/pricing', icon: IndianRupee },
     { name: 'Settings', href: '/dashboard/settings', icon: Settings },
+    { name: 'Tutorial', href: '/tutorial', icon: BookOpen },
   ]
 
   return (
@@ -142,9 +144,11 @@ export default function DashboardLayout({
           <div className="mx-3 mt-3 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-3">
             <div className="flex items-center justify-between">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Workspace</p>
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                Live
+              <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                waConnected ? 'text-emerald-700' : 'text-amber-700'
+              }`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${waConnected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                {waConnected ? 'Connected' : 'Setup'}
               </span>
             </div>
             <p className="mt-0.5 font-semibold text-slate-900 truncate">{tenant?.name || 'Loading...'}</p>

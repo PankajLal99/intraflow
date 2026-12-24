@@ -5,7 +5,7 @@ Pytest configuration and fixtures
 import pytest
 import os
 
-os.environ.update({
+test_environment = {
     "ENVIRONMENT": "test",
     "DATABASE_URL": "postgresql://test:test@localhost:5432/test",
     "REDIS_URL": "redis://localhost:6379/1",
@@ -14,7 +14,9 @@ os.environ.update({
     "OPENAI_API_KEY": "test-key",
     "LLM_PROVIDER": "openai",
     "LLM_MODEL": "gpt-4o-mini"
-})
+}
+for key, value in test_environment.items():
+    os.environ.setdefault(key, value)
 
 
 @pytest.fixture(scope="session", autouse=True)

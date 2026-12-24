@@ -10,6 +10,7 @@ import { API, limitLabel, storeCustomerSession } from '@/lib/workspace'
 interface Plan {
   id: string
   label: string
+  monthly_inr: number | null
 }
 
 interface DispatchSummary {
@@ -61,7 +62,19 @@ interface ClientDetail {
   messages: number
   max_workflows: number | null
   max_messages_per_month: number | null
+  included_messages_per_month?: number
+  additional_messages_per_month?: number
   agents: { id: string; name: string; enabled: boolean }[]
+  admin_verified_bypass?: boolean
+  plan_changes: {
+    id: string
+    actor: string
+    created_at: string
+    before: { plan_label: string; monthly_inr: number | null }
+    after: { plan_label: string; monthly_inr: number | null }
+    monthly_delta_inr: number | null
+    notification: { status: string }
+  }[]
   dispatch_summary?: DispatchSummary
 }
 
@@ -75,6 +88,8 @@ export default function AdminClientPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState('')
+  const [includedMessages, setIncludedMessages] = useState(50)
+  const [additionalMessages, setAdditionalMessages] = useState(100)
 
   const headers = () => ({ Authorization: `Bearer ${localStorage.getItem('platform_token')}` })
 
@@ -86,6 +101,8 @@ export default function AdminClientPage() {
         const paid = response.data.plan === 'business' ? 'professional' : response.data.plan
         setPlan(['starter', 'professional', 'enterprise'].includes(paid) ? paid : 'professional')
         setStatus(response.data.status)
+        setIncludedMessages(response.data.included_messages_per_month ?? 50)
+        setAdditionalMessages(response.data.additional_messages_per_month ?? 100)
       })
       .catch(() => setError('Could not load this client.'))
   }
@@ -100,8 +117,15 @@ export default function AdminClientPage() {
     setError('')
     setNotice('')
     try {
-      await axios.post(`${API}/api/v1/platform/clients/${params.id}/plan`, { plan }, { headers: headers() })
-      setNotice('Plan updated.')
+      const response = await axios.post(`${API}/api/v1/platform/clients/${params.id}/plan`, { plan }, { headers: headers() })
+      const change = response.data?.plan_change
+      const notification = change?.notification?.status === 'sent'
+        ? 'confirmation email sent'
+        : 'email not sent; event recorded'
+      const delta = change?.monthly_delta_inr == null
+        ? 'custom impact'
+        : `${change.monthly_delta_inr >= 0 ? '+' : ''}₹${change.monthly_delta_inr.toLocaleString('en-IN')}/month`
+      setNotice(`Plan updated · ${delta} · ${notification}.`)
       load()
     } catch (err: any) {
       setError(err?.response?.data?.detail || 'Could not change the plan.')
@@ -120,6 +144,45 @@ export default function AdminClientPage() {
       load()
     } catch (err: any) {
       setError(err?.response?.data?.detail || 'Could not change the status.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const saveTrustedStatus = async (verified: boolean) => {
+    setBusy('trusted')
+    setError('')
+    try {
+      await axios.post(
+        `${API}/api/v1/platform/clients/${params.id}/trusted`,
+        { verified },
+        { headers: headers() },
+      )
+      setNotice(verified ? 'Workspace marked as admin-registered and trusted.' : 'Admin verification bypass removed.')
+      load()
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not update trusted status.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const saveMessageLimits = async () => {
+    setBusy('limits')
+    setError('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/platform/clients/${params.id}/message-limits`,
+        {
+          included_messages_per_month: includedMessages,
+          additional_messages_per_month: additionalMessages,
+        },
+        { headers: headers() },
+      )
+      setNotice(`Monthly live-message cap updated to ${response.data.max_messages_per_month}. Test messages remain excluded.`)
+      load()
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not update message limits.')
     } finally {
       setBusy('')
     }
@@ -327,9 +390,14 @@ export default function AdminClientPage() {
               <h2 className="font-semibold text-slate-900">Plan</h2>
               <select value={plan} onChange={(event) => setPlan(event.target.value)} className="min-h-11 w-full rounded-lg border px-3">
                 {plans.map((item) => (
-                  <option key={item.id} value={item.id}>{item.label}</option>
+                  <option key={item.id} value={item.id}>
+                    {item.label} · {item.monthly_inr === null ? 'Custom' : `₹${item.monthly_inr.toLocaleString('en-IN')}/month`}
+                  </option>
                 ))}
               </select>
+              <p className="text-xs text-slate-500">
+                Changing the plan updates workflow/message limits immediately. The current launch period has no billing charge.
+              </p>
               <button type="button" onClick={savePlan} disabled={busy === 'plan'} className="min-h-11 rounded-lg bg-blue-600 px-4 font-semibold text-white disabled:opacity-50">
                 Save plan
               </button>
@@ -345,6 +413,41 @@ export default function AdminClientPage() {
                 Save status
               </button>
               <p className="text-sm text-slate-500">Suspended and cancelled clients cannot sign in.</p>
+              <div className="border-t border-slate-100 pt-3">
+                <p className="text-sm font-medium text-slate-900">Admin-registered trusted workspace</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Use only for clients personally registered by you. This bypasses new WhatsApp OTP enrollment during migration, but authenticator 2FA remains active if enabled.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => saveTrustedStatus(!client.admin_verified_bypass)}
+                  disabled={busy === 'trusted'}
+                  className={`mt-2 min-h-10 rounded-lg px-4 text-sm font-semibold ${
+                    client.admin_verified_bypass
+                      ? 'border border-amber-300 bg-amber-50 text-amber-900'
+                      : 'bg-emerald-600 text-white'
+                  } disabled:opacity-50`}
+                >
+                  {client.admin_verified_bypass ? 'Remove trusted bypass' : 'Mark admin-registered'}
+                </button>
+              </div>
+              <div className="border-t border-slate-100 pt-3">
+                <p className="text-sm font-medium text-slate-900">Monthly live-message limits</p>
+                <p className="mt-1 text-xs text-slate-500">Custom limits are stored per workspace. Preview, simulator, and workflow-test messages never count.</p>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <label className="text-xs font-medium text-slate-600">
+                    Included
+                    <input type="number" min={0} value={includedMessages} onChange={(event) => setIncludedMessages(Number(event.target.value))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium text-slate-600">
+                    Extra
+                    <input type="number" min={0} value={additionalMessages} onChange={(event) => setAdditionalMessages(Number(event.target.value))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  </label>
+                </div>
+                <button type="button" onClick={saveMessageLimits} disabled={busy === 'limits'} className="mt-2 min-h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-50">
+                  Save customer limit
+                </button>
+              </div>
             </section>
           </div>
           <section className="rounded-xl border bg-white p-5">
@@ -358,6 +461,24 @@ export default function AdminClientPage() {
               ))}
             </ul>
           </section>
+          {client.plan_changes?.length > 0 && (
+            <section className="rounded-xl border bg-white p-5">
+              <h2 className="font-semibold text-slate-900">Plan history</h2>
+              <div className="mt-3 divide-y divide-slate-100">
+                {[...client.plan_changes].reverse().map((event) => (
+                  <div key={event.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                    <div>
+                      <p className="font-medium text-slate-900">{event.before.plan_label} → {event.after.plan_label}</p>
+                      <p className="text-xs text-slate-500">{new Date(event.created_at).toLocaleString()} · {event.actor}</p>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      {event.monthly_delta_inr == null ? 'Custom impact' : `${event.monthly_delta_inr >= 0 ? '+' : ''}₹${event.monthly_delta_inr}/month`} · {event.notification.status}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </>
       )}
     </div>

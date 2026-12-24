@@ -41,6 +41,112 @@ class AiDraftRequest(BaseModel):
     prompt: str
 
 
+class ConditionRuleRequest(BaseModel):
+    yes_condition: str
+    no_condition: str
+    yes_label: str = ""
+    no_label: str = ""
+    condition_mode: str = "ai_prompt"
+    sample_message: str = ""
+
+
+def _condition_data(request: ConditionRuleRequest) -> Dict[str, Any]:
+    return {
+        "yes_condition": request.yes_condition,
+        "no_condition": request.no_condition,
+        "condition": request.yes_condition,
+        "yes_label": request.yes_label,
+        "no_label": request.no_label,
+        "condition_mode": request.condition_mode,
+    }
+
+
+@router.post("/conditions/preview")
+async def preview_condition_rules(
+    request: ConditionRuleRequest,
+    current_user: Dict = Depends(get_current_user),
+):
+    """Evaluate the same Yes/No rules the workflow runner will use."""
+    if not request.sample_message.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Enter a sample customer message.")
+    from src.workflow.runner import _evaluate_condition_async
+
+    branch, method = await _evaluate_condition_async(
+        _condition_data(request),
+        request.sample_message.strip(),
+    )
+    matched_rule = ""
+    if branch == "yes":
+        matched_rule = request.yes_condition
+    elif branch == "no":
+        matched_rule = request.no_condition
+    return {
+        "branch": branch,
+        "method": method,
+        "matched_rule": matched_rule,
+    }
+
+
+@router.post("/conditions/clarify")
+async def clarify_condition_rules(
+    request: ConditionRuleRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rewrite plain-English Yes/No rules into concise, testable instructions."""
+    import json
+    import httpx
+    from src.config.settings import settings
+
+    if not settings.OPENROUTER_API_KEY:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="AI rule correction is not configured.")
+    workspace = await _workspace_context(db, current_user)
+    prompt = (
+        "You improve workflow condition rules. Keep the user's intent, make Yes and No mutually clear, "
+        "and do not silently merge them. The result will be evaluated against a customer message. "
+        "Return JSON only with keys yes_condition, no_condition, yes_label, no_label.\n"
+        f"Workspace: {json.dumps(workspace, ensure_ascii=False)}\n"
+        f"Current Yes rule: {request.yes_condition}\n"
+        f"Current No rule: {request.no_condition}\n"
+        f"Current Yes label: {request.yes_label}\n"
+        f"Current No label: {request.no_label}\n"
+        f"Optional sample message: {request.sample_message or '(none)'}"
+    )
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(
+                f"{settings.OPENROUTER_BASE_URL.rstrip('/')}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {settings.OPENROUTER_API_KEY}",
+                    "HTTP-Referer": "http://localhost:3000",
+                    "X-Title": "IntraFlow Workflow Builder",
+                },
+                json={
+                    "model": settings.LLM_MODEL or "openai/gpt-4o-mini",
+                    "temperature": 0,
+                    "max_tokens": 240,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": prompt},
+                        {"role": "user", "content": "Clarify and rewrite these two branch rules."},
+                    ],
+                },
+            )
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            result = json.loads(content)
+    except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError) as exc:
+        logger.warning("Condition clarification failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI could not clarify those rules. Try a shorter example.")
+    return {
+        "yes_condition": str(result.get("yes_condition") or request.yes_condition).strip(),
+        "no_condition": str(result.get("no_condition") or request.no_condition).strip(),
+        "yes_label": str(result.get("yes_label") or request.yes_label or "Yes").strip(),
+        "no_label": str(result.get("no_label") or request.no_label or "No").strip(),
+        "condition_mode": "ai_prompt",
+    }
+
+
 @router.post("/ai-draft")
 async def ai_draft_workflow(
     request: AiDraftRequest,

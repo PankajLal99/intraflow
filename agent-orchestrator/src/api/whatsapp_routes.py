@@ -247,6 +247,14 @@ def _serialize_session(row: WhatsAppSession, extra: Optional[Dict[str, Any]] = N
     return payload
 
 
+def _openwa_error_message(exc: Exception) -> str:
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    if status_code in {401, 403}:
+        return "WhatsApp gateway authentication is not configured. Ask the platform administrator to set the OpenWA API key, then retry."
+    return "WhatsApp gateway is temporarily unavailable. Check the provider service and try again."
+
+
 @router.get("/sessions")
 async def list_sessions(
     current_user: Dict = Depends(get_current_user),
@@ -353,8 +361,8 @@ async def create_session(
                 row.status = "connected"
                 row.connected_at = datetime.utcnow()
     except Exception as exc:
-        openwa_note = f"OpenWA gateway not reachable ({exc}). Session saved for webhook & simulator."
-        logger.info("OpenWA start_session skipped for %s: %s", session_id, exc)
+        openwa_note = _openwa_error_message(exc)
+        logger.info("OpenWA start_session skipped for %s: %s", session_id, type(exc).__name__)
 
     db.add(row)
     await db.commit()
@@ -408,7 +416,7 @@ async def get_session_status(
             await db.commit()
             await db.refresh(row)
     except Exception as exc:
-        openwa_note = f"OpenWA gateway unreachable ({exc})."
+        openwa_note = _openwa_error_message(exc)
 
     return _serialize_session(row, {"openwa_reachable": openwa_reachable, "note": openwa_note})
 
@@ -451,11 +459,13 @@ async def start_and_fetch_session_qr(
                 if qr_val:
                     row.qr_code = qr_val
             except Exception as qr_exc:
-                openwa_note = f"Session starting; click Refresh QR in 3 seconds ({qr_exc})."
+                openwa_note = "Session is starting. Refresh the QR in a few seconds."
+                logger.info("OpenWA QR not ready for %s: %s", session_id, type(qr_exc).__name__)
         await db.commit()
         await db.refresh(row)
     except Exception as exc:
-        openwa_note = f"OpenWA error: {exc}"
+        openwa_note = _openwa_error_message(exc)
+        logger.info("OpenWA QR request failed for %s: %s", session_id, type(exc).__name__)
 
     return _serialize_session(row, {"openwa_reachable": openwa_reachable, "note": openwa_note})
 
@@ -504,6 +514,7 @@ async def simulate_inbound_message(
             "from": request.from_number,
             "body": request.message.strip(),
             "type": "chat",
+            "test_mode": True,
         },
         skip_openwa=not request.send_via_openwa,
     )
@@ -555,46 +566,22 @@ async def search_sample_catalog(
 @router.get("/templates")
 async def list_whatsapp_templates(
     current_user: Dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    """List approved Meta WhatsApp templates (live from WABA + built-in previews)."""
-    from src.services.meta_whatsapp_client import MetaWhatsAppClient
-
-    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
-    meta_client = MetaWhatsAppClient.from_business(tenant.context if tenant else None)
-
-    live_templates: List[Dict[str, Any]] = []
-    source = "builtin"
-    try:
-        live_templates = await meta_client.list_templates()
-        if live_templates:
-            source = "meta"
-    except Exception as exc:
-        logger.info("Meta list_templates fallback: %s", exc)
-
+    """List reusable local messages for OpenWA workflows."""
     by_name = {t["name"]: t for t in BUILTIN_TEMPLATES}
     by_name.update(CUSTOM_TEMPLATES)
-    for tpl in live_templates:
-        if tpl.get("name"):
-            by_name[tpl["name"]] = tpl
-
-    return {"source": source, "templates": list(by_name.values())}
+    return {"source": "openwa", "templates": list(by_name.values())}
 
 
 @router.post("/templates", status_code=status.HTTP_201_CREATED)
 async def create_whatsapp_template(
     request: CreateTemplateRequest,
     current_user: Dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Create a Meta WhatsApp template (submits to Meta WABA if configured and saves for preview)."""
-    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+    """Save a reusable local OpenWA message."""
 
     if not request.body_text.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Template body_text is required.")
-
-    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
-    meta_client = MetaWhatsAppClient.from_business(tenant.context if tenant else None)
 
     tpl_name = _normalize_template_name(request.name)
     components: List[Dict[str, Any]] = []
@@ -604,33 +591,15 @@ async def create_whatsapp_template(
     if request.footer_text.strip():
         components.append({"type": "FOOTER", "text": request.footer_text.strip()})
 
-    meta_submitted = False
-    meta_note = ""
-    tpl_status = "LOCAL_DRAFT"
-    try:
-        meta_resp = await meta_client.create_template(
-            name=tpl_name,
-            body_text=request.body_text.strip(),
-            category=request.category,
-            language=request.language,
-            header_text=request.header_text,
-            footer_text=request.footer_text,
-        )
-        meta_submitted = True
-        tpl_status = str(meta_resp.get("status") or "PENDING")
-    except Exception as exc:
-        meta_note = f"Saved locally for preview; Meta submission skipped/failed: {exc}"
-        logger.info("Meta template creation note for %s: %s", tpl_name, exc)
-
     template_obj = {
         "name": tpl_name,
         "language": request.language,
         "category": request.category.upper(),
-        "status": tpl_status,
+        "status": "OPENWA_READY",
         "components": components,
     }
     CUSTOM_TEMPLATES[tpl_name] = template_obj
-    return {"template": template_obj, "meta_submitted": meta_submitted, "note": meta_note}
+    return {"template": template_obj, "meta_submitted": False, "note": "Saved to the OpenWA message library."}
 
 
 @router.post("/templates/auto-from-usecase", status_code=status.HTTP_201_CREATED)
@@ -638,8 +607,7 @@ async def auto_create_templates_from_usecase(
     current_user: Dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Auto-create and register WhatsApp templates tailored to this workspace's use case."""
-    from src.services.meta_whatsapp_client import MetaWhatsAppClient
+    """Auto-create local OpenWA messages tailored to this workspace's use case."""
 
     tenant_id = UUID(current_user["tenant_id"])
     tenant = await db.get(Tenant, tenant_id)
@@ -680,35 +648,17 @@ async def auto_create_templates_from_usecase(
     ]
 
     created: List[Dict[str, Any]] = []
-    meta_submitted_count = 0
-    meta_client = MetaWhatsAppClient.from_business(ctx)
-
     for spec in specs:
         components: List[Dict[str, Any]] = [
             {"type": "HEADER", "format": "TEXT", "text": spec["header"]},
             {"type": "BODY", "text": spec["body"]},
             {"type": "FOOTER", "text": spec["footer"]},
         ]
-        tpl_status = "LOCAL_DRAFT"
-        try:
-            resp = await meta_client.create_template(
-                name=spec["name"],
-                body_text=spec["body"],
-                category=spec["category"],
-                language="en_US",
-                header_text=spec["header"],
-                footer_text=spec["footer"],
-            )
-            tpl_status = str(resp.get("status") or "PENDING")
-            meta_submitted_count += 1
-        except Exception as exc:
-            logger.info("Auto-template Meta submit skipped for %s: %s", spec["name"], exc)
-
         obj = {
             "name": spec["name"],
             "language": "en_US",
             "category": spec["category"],
-            "status": tpl_status,
+            "status": "OPENWA_READY",
             "components": components,
         }
         CUSTOM_TEMPLATES[spec["name"]] = obj
@@ -716,7 +666,7 @@ async def auto_create_templates_from_usecase(
 
     return {
         "count": len(created),
-        "meta_submitted": meta_submitted_count,
+        "meta_submitted": 0,
         "use_case": use_case,
         "templates": created,
     }

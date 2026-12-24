@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import axios from 'axios'
 import {
-  ArrowRight, CalendarClock, Check, Headphones, Loader2,
+  ArrowRight, CalendarClock, Check, Headphones, IndianRupee, Loader2,
   MessageSquare, Smartphone, Star,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -18,6 +18,17 @@ interface UseCase {
   summary: string
   tone: string
   workflows: { name: string; description: string }[]
+}
+
+interface Plan {
+  id: string
+  label: string
+  description: string
+  monthly_inr: number | null
+  max_workflows: number | null
+  max_messages_per_month: number | null
+  included_messages_per_month: number | null
+  additional_messages_per_month: number | null
 }
 
 const LOOK: Record<string, { icon: LucideIcon; tile: string; sample: string }> = {
@@ -47,11 +58,20 @@ export default function OnboardingPage() {
   const router = useRouter()
   const [cases, setCases] = useState<UseCase[]>([])
   const [workspace, setWorkspace] = useState('')
+  const [plans, setPlans] = useState<Plan[]>([])
+  const [planId, setPlanId] = useState('starter')
   const [current, setCurrent] = useState('')
   const [selected, setSelected] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [planBusy, setPlanBusy] = useState(false)
+  const [phone, setPhone] = useState('')
+  const [phoneOtp, setPhoneOtp] = useState('')
+  const [phoneSent, setPhoneSent] = useState(false)
+  const [phoneVerified, setPhoneVerified] = useState(false)
+  const [adminVerifiedBypass, setAdminVerifiedBypass] = useState(false)
+  const [phoneBusy, setPhoneBusy] = useState(false)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -66,7 +86,16 @@ export default function OnboardingPage() {
       return
     }
     setWorkspace(tenant.name || '')
+    setPlanId(tenant.plan === 'business' ? 'professional' : tenant.plan || 'starter')
+    const storedUser = JSON.parse(localStorage.getItem('user') || '{}')
+    setPhone(storedUser.phone_number || tenant.phone_number || '')
+    setPhoneVerified(Boolean(storedUser.phone_verified_at))
+    setAdminVerifiedBypass(Boolean(tenant.admin_verified_bypass))
     const headers = { Authorization: `Bearer ${token}` }
+    axios
+      .get(`${API}/api/v1/auth/plans`)
+      .then((response) => setPlans(response.data))
+      .catch(() => setError('Could not load plan pricing.'))
     axios
       .get(`${API}/api/v1/use-cases/`, { headers })
       .then((response) => setCases(response.data))
@@ -80,9 +109,93 @@ export default function OnboardingPage() {
         setSelected(id)
       })
       .catch(() => {})
+    axios
+      .get(`${API}/api/v1/auth/2fa/status`, { headers })
+      .then((response) => {
+        setPhone(response.data.phone_number || phone)
+        setPhoneVerified(Boolean(response.data.phone_verified_at))
+        setAdminVerifiedBypass(Boolean(response.data.admin_verified_bypass))
+      })
+      .catch(() => {})
   }, [router])
 
   const chosen = cases.find((item) => item.id === selected)
+  const activePlan = plans.find((plan) => plan.id === planId)
+
+  const changePlan = async (nextPlan: string) => {
+    if (nextPlan === planId || planBusy) return
+    setPlanBusy(true)
+    setError('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/auth/plan`,
+        { plan: nextPlan },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } },
+      )
+      localStorage.setItem('tenant', JSON.stringify(response.data.tenant))
+      localStorage.setItem('token', response.data.access_token)
+      setPlanId(nextPlan)
+      const change = response.data.plan_change
+      const delta = change?.monthly_delta_inr
+      const impact = delta === null || delta === undefined
+        ? 'custom commercial impact'
+        : `${delta >= 0 ? '+' : ''}₹${Number(delta).toLocaleString('en-IN')}/month`
+      const email = change?.notification?.status === 'sent'
+        ? 'confirmation email sent'
+        : 'email not configured or failed; change recorded'
+      setNotice(`Plan updated to ${response.data.tenant.plan_label} · ${impact} · ${email}.`)
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not change the plan.')
+    } finally {
+      setPlanBusy(false)
+    }
+
+  }
+
+  const requestPhoneOtp = async () => {
+    setPhoneBusy(true)
+    setError('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/auth/2fa/phone/request`,
+        { phone_number: phone },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } },
+      )
+      setPhoneSent(true)
+      setNotice(`WhatsApp OTP sent to ${response.data.masked_phone}. It expires in 5 minutes.`)
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not send the WhatsApp OTP.')
+    } finally {
+      setPhoneBusy(false)
+    }
+  }
+
+  const verifyPhoneOtp = async () => {
+    setPhoneBusy(true)
+    setError('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/auth/2fa/phone/verify`,
+        { phone_number: phone, code: phoneOtp },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } },
+      )
+      setPhone(response.data.phone_number)
+      setPhoneVerified(true)
+      setPhoneSent(false)
+      setPhoneOtp('')
+      const user = JSON.parse(localStorage.getItem('user') || '{}')
+      localStorage.setItem('user', JSON.stringify({
+        ...user,
+        phone_number: response.data.phone_number,
+        phone_verified_at: response.data.verified_at,
+      }))
+      setNotice('WhatsApp number verified. This number can receive login OTPs and support contact.')
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Phone verification failed.')
+    } finally {
+      setPhoneBusy(false)
+    }
+  }
 
   const choose = async () => {
     if (!selected) return
@@ -143,6 +256,108 @@ export default function OnboardingPage() {
         <p className="mt-3 max-w-2xl text-base text-gray-600">
           The parent agent stays inside the business you pick. Sample workflows are added as drafts, and nothing answers on WhatsApp until you set one live.
         </p>
+
+        <section className="mt-6 overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm">
+          <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                <IndianRupee className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">OpenWA plan</p>
+                <h2 className="mt-0.5 text-lg font-semibold text-gray-900">
+                  {activePlan?.label || 'Your plan'}{' '}
+                  <span className="text-emerald-700">
+                    {activePlan?.monthly_inr == null ? '· Custom' : '· Free during launch'}
+                  </span>
+                </h2>
+                <p className="mt-1 text-sm text-gray-600">
+                  {activePlan?.included_messages_per_month == null
+                    ? 'Custom message allowance'
+                    : `${activePlan.included_messages_per_month.toLocaleString('en-IN')} included live WhatsApp messages + ${activePlan.additional_messages_per_month} extra (150 total) per month`}
+                  {' · '}
+                  {activePlan?.max_workflows == null
+                    ? 'Unlimited workflows'
+                    : `${activePlan?.max_workflows} workflows`}
+                </p>
+                <p className="mt-1 text-xs text-gray-500">
+                  Free launch period: no monthly fee, message fee, or AI-run fee. A connected OpenWA session and usage limits still apply.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {plans.map((plan) => (
+                <button
+                  key={plan.id}
+                  type="button"
+                  onClick={() => changePlan(plan.id)}
+                  disabled={planBusy || plan.id === planId}
+                  className={`min-h-10 rounded-lg border px-3 text-sm font-semibold ${
+                    plan.id === planId
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                      : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                  } disabled:cursor-not-allowed disabled:opacity-70`}
+                >
+                  {plan.label}
+                  {' · '}
+                  {plan.monthly_inr == null ? 'Custom' : 'Free during launch'}
+                </button>
+              ))}
+            </div>
+          </div>
+          {planBusy && (
+            <div className="border-t border-emerald-100 bg-emerald-50 px-5 py-2 text-xs font-medium text-emerald-800">
+              Updating plan…
+            </div>
+          )}
+        </section>
+
+        <section className="mt-4 rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Verified contact</p>
+              <h2 className="mt-1 text-lg font-semibold text-gray-900">
+                {phoneVerified ? 'WhatsApp number verified' : 'Verify the WhatsApp number'}
+              </h2>
+              <p className="mt-1 text-sm text-gray-600">
+                We send a free 6-digit OTP through the already-connected OpenWA gateway. This number is kept with your account for login verification and support.
+              </p>
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:max-w-lg sm:flex-row">
+              <input
+                type="tel"
+                value={phone}
+                disabled={phoneVerified}
+                onChange={(event) => setPhone(event.target.value)}
+                className="min-h-11 flex-1 rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-50"
+                placeholder="+91 98765 43210"
+              />
+              {!phoneVerified && !phoneSent && (
+                <button type="button" onClick={requestPhoneOtp} disabled={phoneBusy || phone.replace(/\D/g, '').length < 10} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-50">
+                  {phoneBusy ? 'Sending…' : 'Send OTP'}
+                </button>
+              )}
+            </div>
+          </div>
+          {phoneSent && !phoneVerified && (
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <input
+                value={phoneOtp}
+                onChange={(event) => setPhoneOtp(event.target.value)}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                className="min-h-11 flex-1 rounded-lg border border-gray-300 px-3 text-lg tracking-[0.35em] text-gray-900"
+                placeholder="000000"
+              />
+              <button type="button" onClick={verifyPhoneOtp} disabled={phoneBusy || !phoneOtp.trim()} className="min-h-11 rounded-lg bg-emerald-600 px-5 text-sm font-semibold text-white disabled:opacity-50">
+                {phoneBusy ? 'Verifying…' : 'Verify number'}
+              </button>
+            </div>
+          )}
+          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+            <strong>Use your established WhatsApp number.</strong> The verification OTP is sent by IntraFlow’s connected OpenWA platform session. We do not create or replace your WhatsApp account. Keep Linked Devices active, avoid spam, and never share the code or pairing QR.
+          </div>
+        </section>
 
         {error && (
           <div className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
@@ -220,11 +435,11 @@ export default function OnboardingPage() {
           <button
             type="button"
             onClick={choose}
-            disabled={!selected || busy}
+            disabled={!selected || busy || (!phoneVerified && !adminVerifiedBypass)}
             className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg bg-gray-900 px-5 text-sm font-medium text-white hover:bg-gray-800 disabled:bg-gray-300"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
-            {busy ? 'Saving…' : current && selected === current ? 'Keep this' : 'Continue'}
+            {busy ? 'Saving…' : !phoneVerified && !adminVerifiedBypass ? 'Verify phone to continue' : current && selected === current ? 'Keep this' : 'Continue'}
           </button>
         </div>
       </div>

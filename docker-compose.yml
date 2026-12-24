@@ -63,10 +63,11 @@ services:
       - REDIS_QUEUE_NAME=whatsapp_messages
       # Security
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:-change-this-secret-in-production}
-      - JWT_SECRET=${JWT_SECRET:-change-this-jwt-secret-in-production}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set to a random secret}
       # OpenWA
       - OPENWA_API_URL=http://openwa:2785/api
       - OPENWA_API_KEY=${OPENWA_API_KEY:-}
+      - OPENWA_OTP_SESSION_ID=${OPENWA_OTP_SESSION_ID:-}
       # LLM Configuration
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}

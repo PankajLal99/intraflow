@@ -4,6 +4,7 @@ import LegalShell from '@/components/LegalShell'
 export const metadata: Metadata = {
   title: 'Terms & Conditions',
   description: 'Terms of service governing the use of the IntraFlow WhatsApp automation platform.',
+  alternates: { canonical: '/terms' },
 }
 
 export default function TermsPage() {
@@ -15,7 +16,7 @@ export default function TermsPage() {
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-slate-900">1. Acceptance of Terms</h2>
         <p>
-          By accessing or using IntraFlow (<strong>https://intraflow.in</strong>), operated by Intra Techno Solutions Private Limited, you agree to be bound by these Terms & Conditions and all applicable Meta WhatsApp Business Platform policies.
+          By accessing or using IntraFlow (<strong>https://intraflow.in</strong>), operated by Intra Techno Solutions Private Limited, you agree to be bound by these Terms & Conditions and applicable WhatsApp messaging policies.
         </p>
       </section>
 
@@ -24,14 +25,14 @@ export default function TermsPage() {
         <ul className="list-disc pl-5 space-y-1">
           <li>You must obtain valid customer opt-in before initiating WhatsApp template or promotional messages.</li>
           <li>You may not use IntraFlow for unsolicited spam, unlawful content, or deceptive automation.</li>
-          <li>You are responsible for keeping your Meta WhatsApp tokens, API keys, and Client MCP secrets secure.</li>
+          <li>You are responsible for keeping OpenWA credentials, API keys, and connected service secrets secure.</li>
         </ul>
       </section>
 
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-slate-900">3. Service Availability & Liability</h2>
         <p>
-          IntraFlow integrates with third-party services including Meta Cloud API and external AI/MCP endpoints. While we strive for high availability, we are not liable for upstream outages, Meta template rejections, or rate limits imposed by third-party providers.
+          IntraFlow integrates with OpenWA, external AI providers, and configured API/MCP endpoints. While we strive for high availability, upstream outages, provider disconnects, and rate limits may affect delivery.
         </p>
       </section>
 

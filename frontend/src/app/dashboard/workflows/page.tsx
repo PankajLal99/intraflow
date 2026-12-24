@@ -434,7 +434,7 @@ export default function WorkflowsPage() {
         <div className="min-w-0">
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Workflows & Live Flows</h1>
           <p className="text-slate-600 mt-1 text-sm sm:text-base">
-            Build branching WhatsApp automations, connect OpenWA, and watch messages flow through step-by-step.
+            Build, test, and activate your WhatsApp automations.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -443,7 +443,7 @@ export default function WorkflowsPage() {
             className="inline-flex items-center justify-center min-h-11 px-3.5 border border-indigo-300 bg-indigo-50 text-indigo-800 rounded-lg hover:bg-indigo-100 text-sm font-medium"
           >
             <Bot className="h-4 w-4 mr-2" />
-            AI Agent + Template Setup
+            API Agent Setup
           </button>
           <button
             onClick={loadAll}
@@ -467,7 +467,7 @@ export default function WorkflowsPage() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-semibold text-slate-900">
               <Sparkles className="h-4 w-4 text-indigo-600" />
-              Guided Datasource, Meta Template & Flow Setup
+              API-backed Agent Setup
             </div>
             <button onClick={() => setShowSetup(false)} className="text-xs text-slate-500 hover:text-slate-800">
               Close
@@ -510,7 +510,7 @@ export default function WorkflowsPage() {
               />
             </div>
             <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">5. Meta WhatsApp Template Body</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">5. OpenWA Reply Message</label>
               <input
                 value={setupTplBody}
                 onChange={(e) => setSetupTplBody(e.target.value)}
@@ -529,7 +529,7 @@ export default function WorkflowsPage() {
               disabled={setupBusy}
               className="min-h-10 px-5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
             >
-              {setupBusy ? 'Creating Template & Flow…' : 'Create Template & Activate Flow'}
+              {setupBusy ? 'Creating agent & flow…' : 'Create & Activate Flow'}
             </button>
           </div>
         </section>
@@ -561,7 +561,7 @@ export default function WorkflowsPage() {
             <p className="text-xs sm:text-sm text-slate-600">
               {sessions.length > 0
                 ? `Session: ${sessions[0].session_id}${sessions[0].phone_number ? ` (${sessions[0].phone_number})` : ''}`
-                : 'Create a session to bind incoming OpenWA webhooks to this workspace.'}
+                : 'Connect this workspace to a WhatsApp session.'}
             </p>
             <p className="mt-2 text-xs text-slate-500">
               Active flow:{' '}
@@ -585,9 +585,9 @@ export default function WorkflowsPage() {
           <div className="flex items-center justify-between gap-2 mb-2">
             <div className="flex items-center gap-2 font-semibold text-slate-900">
               <Send className="h-4 w-4 text-blue-600" />
-              Test Inbound WhatsApp Flow
+              Test a customer message
             </div>
-            <span className="text-xs text-slate-500">Runs Parent Agent → Active Workflow / AI Agent → Execution Log</span>
+            <span className="text-xs text-slate-500">Guard → route → reply → trace</span>
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
@@ -717,7 +717,7 @@ export default function WorkflowsPage() {
         </div>
         {executions.length === 0 ? (
           <p className="text-sm text-slate-500 py-4">
-            No flow runs yet. Send a message in the WhatsApp simulator above or test a workflow to see executions here.
+            Test a workflow or send a message above to create the first trace.
           </p>
         ) : (
           <div className="divide-y divide-slate-100">

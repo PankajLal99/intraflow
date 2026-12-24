@@ -10,14 +10,12 @@ import { API, limitLabel, nextWorkspacePath, storeCustomerSession, type TenantSe
 interface Plan {
   id: string
   label: string
+  description: string
+  monthly_inr: number | null
   max_workflows: number | null
   max_messages_per_month: number | null
-}
-
-const PRICES: Record<string, string> = {
-  starter: '$49/month',
-  professional: '$199/month',
-  enterprise: 'Custom',
+  included_messages_per_month: number | null
+  additional_messages_per_month: number | null
 }
 
 export default function ChoosePlanPage() {
@@ -107,10 +105,14 @@ export default function ChoosePlanPage() {
                     <h2 className="text-xl font-bold text-gray-900">{plan.label}</h2>
                     {selected === plan.id && <CheckCircle2 className="h-5 w-5 text-blue-600" />}
                   </div>
-                  <p className="mt-2 text-2xl font-bold text-gray-900">{PRICES[plan.id] || ''}</p>
+                  <p className="mt-2 text-sm text-gray-600">{plan.description}</p>
+                  <p className="mt-3 text-2xl font-bold text-gray-900">
+                    {plan.monthly_inr === null ? 'Custom' : 'Free during launch'}
+                  </p>
                   <ul className="mt-4 space-y-2 text-sm text-gray-700">
-                    <li>{limitLabel(plan.max_messages_per_month)} messages/month</li>
+                    <li>{plan.included_messages_per_month ?? 0} included live messages + {plan.additional_messages_per_month ?? 0} extra (150 total)</li>
                     <li>{plan.max_workflows == null ? 'Unlimited workflows' : `${plan.max_workflows} workflows`}</li>
+                    <li>No platform, message, or AI-run charge during launch</li>
                   </ul>
                 </button>
               ))}

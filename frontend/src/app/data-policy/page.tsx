@@ -3,7 +3,8 @@ import LegalShell from '@/components/LegalShell'
 
 export const metadata: Metadata = {
   title: 'Data Policy & Deletion',
-  description: 'IntraFlow data isolation, retention, Meta WhatsApp data handling, and deletion instructions.',
+  description: 'IntraFlow data isolation, retention, OpenWA WhatsApp data handling, and deletion instructions.',
+  alternates: { canonical: '/data-policy' },
 }
 
 export default function DataPolicyPage() {
@@ -29,7 +30,7 @@ export default function DataPolicyPage() {
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-slate-900">3. WhatsApp Media & Attachments</h2>
         <p>
-          Files and images uploaded in the IntraFlow Conversations inbox are stored privately per tenant and transmitted securely to Meta Cloud API only when sent to an active recipient.
+          Files and images uploaded in the IntraFlow Conversations inbox are stored privately per tenant and transmitted through the configured OpenWA session when sent to an active recipient.
         </p>
       </section>
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import axios from 'axios'
 import { API, planLabel } from '@/lib/workspace'
+import { ShieldCheck } from 'lucide-react'
 
 interface Overview {
   clients: number
@@ -35,6 +36,11 @@ export default function AdminOverviewPage() {
   const [error, setError] = useState('')
   const [featureRequests, setFeatureRequests] = useState<FeatureRequestItem[]>([])
   const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const [mfa, setMfa] = useState<{ enabled?: boolean; recovery_codes_remaining?: number }>({})
+  const [mfaPassword, setMfaPassword] = useState('')
+  const [mfaQr, setMfaQr] = useState('')
+  const [mfaCode, setMfaCode] = useState('')
+  const [mfaRecovery, setMfaRecovery] = useState<string[]>([])
 
   useEffect(() => {
     const headers = { Authorization: `Bearer ${localStorage.getItem('platform_token')}` }
@@ -47,10 +53,45 @@ export default function AdminOverviewPage() {
       .then((response) => setFeatureRequests(response.data?.items || []))
       .catch(() => {})
     axios
+      .get(`${API}/api/v1/platform/2fa/status`, { headers })
+      .then((response) => setMfa(response.data))
+      .catch(() => {})
+    axios
       .get(`${API}/health`)
       .then((response) => setHealth(response.data?.status === 'healthy' ? 'healthy' : 'unhealthy'))
       .catch(() => setHealth('unreachable'))
   }, [])
+
+  const setupAdminMfa = async () => {
+    setError('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/platform/2fa/setup`,
+        { current_password: mfaPassword },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('platform_token')}` } },
+      )
+      setMfaQr(response.data.qr_data_url)
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not start two-factor setup.')
+    }
+  }
+
+  const confirmAdminMfa = async () => {
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/platform/2fa/confirm`,
+        { code: mfaCode },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('platform_token')}` } },
+      )
+      setMfa({ enabled: true, recovery_codes_remaining: response.data.recovery_codes?.length || 0 })
+      setMfaRecovery(response.data.recovery_codes || [])
+      setMfaQr('')
+      setMfaCode('')
+      if (response.data.access_token) localStorage.setItem('platform_token', response.data.access_token)
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not verify authenticator code.')
+    }
+  }
 
   const updateRequestStatus = async (tenantId: string, requestId: string, status: string) => {
     setUpdatingId(requestId)
@@ -97,6 +138,46 @@ export default function AdminOverviewPage() {
         </Link>
       </div>
       {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+      <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="rounded-lg bg-emerald-50 p-2 text-emerald-700"><ShieldCheck className="h-5 w-5" /></span>
+            <div>
+              <h2 className="font-semibold text-slate-900">Parent console two-factor authentication</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                {mfa.enabled
+                  ? `Enabled · ${mfa.recovery_codes_remaining || 0} recovery codes left`
+                  : 'Use any free authenticator app to require a second factor on admin login.'}
+              </p>
+            </div>
+          </div>
+          {!mfa.enabled && !mfaQr && (
+            <div className="flex gap-2">
+              <input type="password" value={mfaPassword} onChange={(event) => setMfaPassword(event.target.value)} placeholder="Current admin password" className="h-10 rounded-lg border px-3 text-sm" />
+              <button type="button" onClick={setupAdminMfa} disabled={!mfaPassword} className="rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-50">Set up 2FA</button>
+            </div>
+          )}
+        </div>
+        {mfaQr && (
+          <div className="mt-4 flex flex-wrap items-center gap-4 rounded-xl bg-slate-50 p-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={mfaQr} alt="Platform admin authenticator QR" className="h-32 w-32 rounded-lg bg-white p-1" />
+            <div className="flex-1">
+              <p className="text-xs text-slate-600">Scan with Google Authenticator, Microsoft Authenticator, Aegis, or any TOTP app.</p>
+              <div className="mt-2 flex gap-2">
+                <input value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} placeholder="6-digit code" className="h-10 rounded-lg border px-3 text-sm" />
+                <button type="button" onClick={confirmAdminMfa} className="rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white">Verify</button>
+              </div>
+            </div>
+          </div>
+        )}
+        {mfaRecovery.length > 0 && (
+          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+            <p className="font-semibold">Save these recovery codes now. They are shown once.</p>
+            <div className="mt-2 grid grid-cols-2 gap-1 font-mono sm:grid-cols-4">{mfaRecovery.map((code) => <span key={code}>{code}</span>)}</div>
+          </div>
+        )}
+      </section>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <article className="rounded-xl border bg-white p-5">
           <p className="text-sm text-slate-500">API</p>

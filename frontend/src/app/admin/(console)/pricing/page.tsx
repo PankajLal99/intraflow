@@ -40,7 +40,7 @@ export default function AdminPricingPage() {
   return (
     <PricingUsageView
       title="All Clients — Usage & Pricing"
-      subtitle="Platform-wide WhatsApp message & AI workflow charges across every client."
+      subtitle="Platform-wide plan fees, included usage, and metered WhatsApp/AI overage."
       pricingModel={data.pricing_model}
       summary={data.grand_summary}
       tenants={data.tenants}

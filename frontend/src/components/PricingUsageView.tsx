@@ -1,7 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, ExternalLink, Sparkles, MessageSquare, Users, Bot } from 'lucide-react'
+import { ChevronDown, ChevronRight, Sparkles, MessageSquare, Users, Bot } from 'lucide-react'
+import axios from 'axios'
+import { API } from '@/lib/workspace'
 
 export type BreakdownRow = {
   target: string
@@ -51,6 +53,17 @@ export type PricingSummary = {
   meta_equivalent_usd: number
   savings_inr: number
   savings_usd: number
+  monthly_inr?: number | null
+  included_messages?: number | null
+  additional_messages?: number | null
+  hard_message_limit?: number | null
+  monthly_messages_remaining?: number | null
+  message_limit_reached?: boolean
+  billable_units?: number
+  overage_units?: number
+  overage_inr?: number
+  estimated_invoice_inr?: number | null
+  allowance_remaining?: number | null
 }
 
 export type PricingModel = {
@@ -67,6 +80,13 @@ export type PricingModel = {
   usd_inr_rate: number
   meta_pricing_url: string
   openwa_capabilities: string[]
+  plans: {
+    id: string
+    label: string
+    monthly_inr: number | null
+    included_messages: number | null
+    max_workflows: number | null
+  }[]
 }
 
 export type TenantPricingRow = {
@@ -76,6 +96,16 @@ export type TenantPricingRow = {
   status: string
   summary: PricingSummary
   daily: DailyRow[]
+}
+
+type PlanChangeEvent = {
+  id: string
+  actor: string
+  created_at: string
+  before: { plan_label: string; monthly_inr: number | null }
+  after: { plan_label: string; monthly_inr: number | null }
+  monthly_delta_inr: number | null
+  notification: { status: string; recipients?: string[]; detail?: string }
 }
 
 function fmtInr(v: number) {
@@ -102,9 +132,8 @@ function DailyTable({ daily }: { daily: DailyRow[] }) {
             <th className="px-4 py-3 text-right">Messages (Out / In)</th>
             <th className="px-4 py-3 text-right">Groups / Targets</th>
             <th className="px-4 py-3 text-right">AI Runs</th>
-            <th className="px-4 py-3 text-right">IntraFlow Charge (INR)</th>
-            <th className="px-4 py-3 text-right">Meta Utility Ref.</th>
-            <th className="px-4 py-3 text-right">You Save</th>
+            <th className="px-4 py-3 text-right">Rate-Based Usage Value</th>
+            <th className="px-4 py-3 text-right">Included Units</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100">
@@ -132,16 +161,13 @@ function DailyTable({ daily }: { daily: DailyRow[] }) {
                   <td className="px-4 py-3 text-right tabular-nums">
                     <div className="font-semibold text-emerald-700">{fmtInr(day.total_inr)}</div>
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-gray-500">
-                    <div>{fmtInr(day.meta_equivalent_inr)}</div>
-                  </td>
                   <td className="px-4 py-3 text-right tabular-nums font-medium text-blue-700">
-                    <div>{fmtInr(day.savings_inr)}</div>
+                    <div>{day.outbound_messages + day.ai_workflow_runs}</div>
                   </td>
                 </tr>
                 {isOpen && (
                   <tr key={`${day.date}-details`} className="bg-slate-50/70">
-                    <td colSpan={7} className="px-6 py-3">
+                    <td colSpan={6} className="px-6 py-3">
                       <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
                         Per-Group & Message Breakdown — {day.date}
                       </div>
@@ -154,7 +180,6 @@ function DailyTable({ daily }: { daily: DailyRow[] }) {
                               <th className="px-3 py-2">Direction</th>
                               <th className="px-3 py-2 text-right">Count</th>
                               <th className="px-3 py-2 text-right">Message Charge (INR)</th>
-                              <th className="px-3 py-2 text-right">Meta Ref.</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -166,9 +191,6 @@ function DailyTable({ daily }: { daily: DailyRow[] }) {
                                 <td className="px-3 py-2 text-right tabular-nums font-semibold">{b.count}</td>
                                 <td className="px-3 py-2 text-right tabular-nums text-emerald-700">
                                   {fmtInr(b.total_inr)}
-                                </td>
-                                <td className="px-3 py-2 text-right tabular-nums text-slate-500">
-                                  {fmtInr(b.meta_equivalent_inr)}
                                 </td>
                               </tr>
                             ))}
@@ -196,6 +218,9 @@ export default function PricingUsageView({
   tenants,
   days,
   onDaysChange,
+  currentPlan,
+  onPlanChanged,
+  planChanges = [],
 }: {
   title: string
   subtitle: string
@@ -205,8 +230,42 @@ export default function PricingUsageView({
   tenants?: TenantPricingRow[]
   days: number
   onDaysChange: (d: number) => void
+  currentPlan?: string
+  onPlanChanged?: () => Promise<void>
+  planChanges?: PlanChangeEvent[]
 }) {
   const [expandedTenant, setExpandedTenant] = useState<string | null>(tenants?.[0]?.tenant_id || null)
+  const [selectedPlan, setSelectedPlan] = useState(currentPlan === 'business' ? 'professional' : currentPlan || 'starter')
+  const [planBusy, setPlanBusy] = useState(false)
+  const [planNotice, setPlanNotice] = useState('')
+
+  const changePlan = async () => {
+    setPlanBusy(true)
+    setPlanNotice('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/auth/plan`,
+        { plan: selectedPlan },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } },
+      )
+      const tenant = response.data?.tenant
+      if (tenant) localStorage.setItem('tenant', JSON.stringify(tenant))
+      const change = response.data?.plan_change
+      const delta = change?.monthly_delta_inr
+      const impact = delta === null || delta === undefined
+        ? 'custom commercial impact'
+        : `${delta >= 0 ? '+' : ''}₹${Number(delta).toLocaleString('en-IN')}/month`
+      const delivery = change?.notification?.status === 'sent'
+        ? 'confirmation email sent'
+        : 'email not sent; event recorded'
+      setPlanNotice(`Plan changed to ${tenant?.plan_label || selectedPlan} · ${impact} · ${delivery}.`)
+      if (onPlanChanged) await onPlanChanged()
+    } catch (err: any) {
+      setPlanNotice(err?.response?.data?.detail || 'Could not change the plan.')
+    } finally {
+      setPlanBusy(false)
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -233,40 +292,100 @@ export default function PricingUsageView({
         </div>
       </div>
 
-      {/* OpenWA + AI Workflow Model vs Official Meta Pricing */}
+      {!tenants && currentPlan && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h2 className="font-semibold text-slate-950">Your plan</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Free during launch: no platform fee, message fee, or AI-run fee for now.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <select
+                value={selectedPlan}
+                onChange={(event) => setSelectedPlan(event.target.value)}
+                className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+              >
+                {pricingModel.plans.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.label} · {plan.monthly_inr === null ? 'Custom' : `₹${plan.monthly_inr.toLocaleString('en-IN')}/month`}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={changePlan}
+                disabled={planBusy || selectedPlan === (currentPlan === 'business' ? 'professional' : currentPlan)}
+                className="min-h-11 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-40"
+              >
+                {planBusy ? 'Saving…' : 'Change plan'}
+              </button>
+            </div>
+          </div>
+          {planNotice && <p className="mt-3 text-xs text-slate-700">{planNotice}</p>}
+        </section>
+      )}
+
+      {planChanges.length > 0 && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="font-semibold text-slate-950">Plan change history</h2>
+          <div className="mt-3 divide-y divide-slate-100">
+            {[...planChanges].reverse().map((event) => (
+              <div key={event.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-medium text-slate-900">
+                    {event.before.plan_label} → {event.after.plan_label}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {new Date(event.created_at).toLocaleString()} · {event.actor}
+                  </p>
+                </div>
+                <div className="text-xs text-slate-600 sm:text-right">
+                  <p>
+                    {event.monthly_delta_inr == null
+                      ? 'Custom monthly impact'
+                      : `${event.monthly_delta_inr >= 0 ? '+' : ''}₹${event.monthly_delta_inr.toLocaleString('en-IN')}/month`}
+                  </p>
+                  <p className={event.notification.status === 'sent' ? 'text-emerald-700' : 'text-amber-700'}>
+                    {event.notification.status === 'sent'
+                      ? 'Confirmation email sent'
+                      : event.notification.status === 'not_configured'
+                        ? 'Email not configured; event recorded'
+                        : 'Email delivery failed; event recorded'}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* OpenWA + AI allowances */}
       <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 sm:p-5 space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 text-emerald-950 font-semibold">
             <Sparkles className="h-5 w-5 text-emerald-700" />
-            <span>{pricingModel.provider} — Usage-Based Rates (INR)</span>
+            <span>{pricingModel.provider} — Rates and allowances</span>
           </div>
-          <a
-            href={pricingModel.meta_pricing_url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline"
-          >
-            Official Meta API Pricing <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          <span className="text-xs font-medium text-emerald-800">Paired WhatsApp · OpenWA gateway</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="rounded-lg bg-white p-3 border border-emerald-100">
-            <div className="text-gray-500">IntraFlow WhatsApp Message</div>
+            <div className="text-gray-500">Message overage</div>
             <div className="text-base font-bold text-emerald-700 mt-0.5">
               {fmtInr(pricingModel.openwa_per_msg_inr)} <span className="text-xs font-normal text-gray-500">/ message</span>
             </div>
           </div>
           <div className="rounded-lg bg-white p-3 border border-emerald-100">
-            <div className="text-gray-500">AI Workflow / Reply Run</div>
+            <div className="text-gray-500">AI run overage</div>
             <div className="text-base font-bold text-emerald-700 mt-0.5">
               {fmtInr(pricingModel.ai_run_inr)} <span className="text-xs font-normal text-gray-500">/ AI run</span>
             </div>
           </div>
           <div className="rounded-lg bg-white p-3 border border-emerald-100">
-            <div className="text-gray-500">Official Meta Utility / Marketing Ref.</div>
-            <div className="text-base font-bold text-gray-800 mt-0.5">
-              {fmtInr(pricingModel.meta_utility_inr)} – {fmtInr(pricingModel.meta_marketing_inr)}
-            </div>
+            <div className="text-gray-500">Primary provider</div>
+            <div className="text-base font-bold text-gray-800 mt-0.5">OpenWA + paired WhatsApp</div>
           </div>
         </div>
         <ul className="space-y-1 text-xs text-emerald-900 list-disc pl-4">
@@ -299,16 +418,20 @@ export default function PricingUsageView({
           </div>
         </div>
         <div className="rounded-xl border border-emerald-200 bg-white p-4 shadow-sm">
-          <div className="text-xs text-gray-500">IntraFlow Message + AI Charge</div>
-          <div className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">{fmtInr(summary.total_inr)}</div>
-          <div className="text-xs text-gray-500 mt-0.5">Pure usage charge (INR)</div>
+          <div className="text-xs text-gray-500">{tenants ? 'Platform Usage Value' : 'Estimated Bill'}</div>
+          <div className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">
+            {tenants ? fmtInr(summary.total_inr) : summary.estimated_invoice_inr == null ? 'Custom' : fmtInr(summary.estimated_invoice_inr)}
+          </div>
+          <div className="text-xs text-gray-500 mt-0.5">
+            {tenants ? 'Live WhatsApp message usage before tenant allowances' : summary.included_messages == null
+              ? 'Custom allowance'
+              : `${summary.allowance_remaining ?? 0} of ${summary.included_messages} included remaining · ${summary.monthly_messages_remaining ?? 0} total slots left · test messages excluded`}
+          </div>
         </div>
         <div className="rounded-xl border border-blue-200 bg-white p-4 shadow-sm">
-          <div className="text-xs text-gray-500">Meta Equivalent &amp; Savings</div>
-          <div className="mt-2 text-2xl font-bold text-blue-700 tabular-nums">Save {fmtInr(summary.savings_inr)}</div>
-          <div className="text-xs text-gray-500 mt-0.5 tabular-nums">
-            Meta ref: {fmtInr(summary.meta_equivalent_inr)}
-          </div>
+          <div className="text-xs text-gray-500">OpenWA Provider Status</div>
+          <div className="mt-2 text-xl font-bold text-blue-700">Paired</div>
+          <div className="text-xs text-gray-500 mt-0.5">QR session, groups, media, and direct replies</div>
         </div>
       </div>
 
@@ -325,7 +448,6 @@ export default function PricingUsageView({
                   <th className="px-4 py-3 text-right">Groups / Targets</th>
                   <th className="px-4 py-3 text-right">AI Runs</th>
                   <th className="px-4 py-3 text-right">Charge (INR / USD)</th>
-                  <th className="px-4 py-3 text-right">Meta Ref.</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -350,13 +472,10 @@ export default function PricingUsageView({
                         <td className="px-4 py-3 text-right tabular-nums">
                           <div className="font-semibold text-emerald-700">{fmtInr(t.summary.total_inr)}</div>
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums text-gray-500">
-                          <div>{fmtInr(t.summary.meta_equivalent_inr)}</div>
-                        </td>
                       </tr>
                       {isOpen && (
                         <tr key={`${t.tenant_id}-days`} className="bg-slate-50/60">
-                          <td colSpan={6} className="p-4">
+                          <td colSpan={5} className="p-4">
                             <DailyTable daily={t.daily} />
                           </td>
                         </tr>
@@ -376,7 +495,7 @@ export default function PricingUsageView({
       )}
 
       <p className="text-xs text-gray-500 pt-2">
-        Honest Pricing Policy: Usage charges cover ~35% WhatsApp gateway delivery, ~35% cloud server &amp; media infrastructure, and ~30% platform engineering &amp; support — with zero fixed monthly fees.{' '}
+        Platform access and usage are free during the current launch period. Included unit limits still apply.{' '}
         <a href="/privacy-policy#honest-pricing" className="underline hover:text-gray-700">
           Learn more
         </a>

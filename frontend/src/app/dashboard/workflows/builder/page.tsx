@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import axios from 'axios'
 import GraphView, { visibleEdges } from './GraphView'
+import type { GraphEdge } from './GraphView'
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -18,6 +19,10 @@ interface Node {
     message?: string
     condition?: string
     condition_mode?: string
+    yes_condition?: string
+    no_condition?: string
+    yes_label?: string
+    no_label?: string
     action?: string
     agent_type?: string
     api_id?: string
@@ -44,13 +49,51 @@ const nodeTypes = [
   { type: 'trigger', label: 'Trigger', icon: Zap, color: 'bg-emerald-100 text-emerald-700' },
   { type: 'message', label: 'Message', icon: MessageSquare, color: 'bg-blue-100 text-blue-700' },
   { type: 'menu', label: 'Interactive Menu', icon: List, color: 'bg-teal-100 text-teal-700' },
-  { type: 'template', label: 'Meta Template', icon: FileText, color: 'bg-violet-100 text-violet-700' },
+  { type: 'template', label: 'Saved OpenWA Message', icon: FileText, color: 'bg-violet-100 text-violet-700' },
   { type: 'condition', label: 'Condition', icon: GitBranch, color: 'bg-purple-100 text-purple-700' },
   { type: 'mcp_tool', label: 'Client MCP Tool', icon: Wrench, color: 'bg-sky-100 text-sky-700' },
   { type: 'api', label: 'External API', icon: Globe, color: 'bg-cyan-100 text-cyan-700' },
   { type: 'agent', label: 'AI Agent', icon: Bot, color: 'bg-indigo-100 text-indigo-700' },
   { type: 'action', label: 'Action', icon: Code, color: 'bg-amber-100 text-amber-700' },
 ]
+
+function previewRule(condition: string, mode: string, message: string) {
+  const text = condition.trim()
+  const incoming = message.toLowerCase()
+  if (!text || !message.trim()) return null
+  if (mode === 'ai_prompt') return null
+  if (mode === 'regex') {
+    try {
+      return new RegExp(text, 'i').test(message)
+    } catch {
+      return false
+    }
+  }
+  if (mode === 'keywords') {
+    return text
+      .split(/[,;\n]+/)
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
+      .some((item) => incoming.includes(item))
+  }
+  const quoted = Array.from(text.matchAll(/['"]([^'"]+)['"]/g)).map((match) => match[1].toLowerCase())
+  if (quoted.length > 0) return quoted.some((item) => incoming.includes(item))
+  return text.toLowerCase().split(/\s+or\s+/i).some((item) => incoming.includes(item.trim().toLowerCase()))
+}
+
+function previewCondition(node: Node, message: string) {
+  const mode = node.data.condition_mode || 'auto'
+  const yesCondition = node.data.yes_condition || node.data.condition || ''
+  const yes = previewRule(yesCondition, mode, message)
+  if (yes === null) return null
+  if (yes) return 'yes' as const
+  const noCondition = node.data.no_condition || ''
+  if (noCondition) {
+    const no = previewRule(noCondition, mode, message)
+    return no === null ? null : no ? 'no' as const : 'unmatched' as const
+  }
+  return 'unmatched' as const
+}
 
 function WorkflowBuilderContent() {
   const router = useRouter()
@@ -61,7 +104,7 @@ function WorkflowBuilderContent() {
     name: 'New workflow',
     description: '',
     nodes: [] as Node[],
-    edges: [] as { source: string; target: string }[],
+    edges: [] as GraphEdge[],
   })
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -79,8 +122,37 @@ function WorkflowBuilderContent() {
   const [newApiName, setNewApiName] = useState('')
   const [newApiUrl, setNewApiUrl] = useState('')
   const [addingApi, setAddingApi] = useState(false)
+  const [branchProbe, setBranchProbe] = useState('My rating is 5')
+  const [serverBranchPreview, setServerBranchPreview] = useState<{
+    branch: 'yes' | 'no' | 'unmatched'
+    method: string
+    matched_rule?: string
+  } | null>(null)
+  const [branchPreviewBusy, setBranchPreviewBusy] = useState(false)
+  const [branchClarifyBusy, setBranchClarifyBusy] = useState(false)
+  const [branchNotice, setBranchNotice] = useState('')
 
   const selectedNode = workflow.nodes.find((node) => node.id === selectedId) || null
+  const localBranchProbeResult = selectedNode?.type === 'condition'
+    ? previewCondition(selectedNode, branchProbe)
+    : null
+  const branchProbeResult = serverBranchPreview?.branch || localBranchProbeResult
+  const branchProbeTarget = selectedNode && branchProbeResult !== null
+    ? visibleEdges(workflow.nodes, workflow.edges)
+      .find((edge) => edge.source === selectedNode.id && edge.branch === branchProbeResult)?.target
+    : undefined
+  const branchProbeNode = branchProbeTarget
+    ? workflow.nodes.find((node) => node.id === branchProbeTarget)
+    : undefined
+  const branchProbeOutput = branchProbeNode?.data.message
+    || branchProbeNode?.data.action
+    || branchProbeNode?.data.label
+    || ''
+  const branchProbeMethod = serverBranchPreview?.method === 'plain_english_rule'
+    ? 'Interpreted safely from your plain-English rule; no AI call was needed.'
+    : serverBranchPreview?.method
+      ? `Checked with the ${serverBranchPreview.method.replaceAll('_', ' ')} interpreter.`
+      : 'Ready to check with the same runtime used by live workflows.'
 
   const loadTenantApis = () => {
     const token = localStorage.getItem('token')
@@ -124,6 +196,7 @@ function WorkflowBuilderContent() {
         label: meta?.label || type,
         message: '',
         condition: '',
+        condition_mode: type === 'condition' ? 'ai_prompt' : '',
         action: type === 'action' ? 'lookup_order' : '',
       },
     }
@@ -132,10 +205,20 @@ function WorkflowBuilderContent() {
       const source = selectedId && current.nodes.some((item) => item.id === selectedId)
         ? selectedId
         : current.nodes[current.nodes.length - 1]?.id
+      const nextEdge: GraphEdge | null = source ? { source, target: node.id } : null
+      if (source && nextEdge) {
+        const sourceNode = current.nodes.find((item) => item.id === source)
+        if (sourceNode?.type === 'condition') {
+          const existingBranches = edges
+            .filter((edge) => edge.source === source)
+            .map((edge) => edge.branch)
+          nextEdge.branch = existingBranches.includes('yes') ? 'no' : 'yes'
+        }
+      }
       return {
         ...current,
         nodes: [...current.nodes, node],
-        edges: source ? [...edges, { source, target: node.id }] : edges,
+        edges: nextEdge ? [...edges, nextEdge] : edges,
       }
     })
     setSelectedId(node.id)
@@ -151,6 +234,9 @@ function WorkflowBuilderContent() {
   }
 
   const updateNodeData = (nodeId: string, data: Partial<Node['data']>) => {
+    if (data.yes_condition !== undefined || data.no_condition !== undefined || data.condition !== undefined || data.condition_mode !== undefined) {
+      setServerBranchPreview(null)
+    }
     setWorkflow((current) => ({
       ...current,
       nodes: current.nodes.map((node) =>
@@ -162,8 +248,20 @@ function WorkflowBuilderContent() {
   const setOutgoingTarget = (sourceId: string, slotIndex: number, targetId: string) => {
     setWorkflow((current) => {
       const baseEdges = visibleEdges(current.nodes, current.edges)
+      const sourceNode = current.nodes.find((node) => node.id === sourceId)
       const others = baseEdges.filter((e) => e.source !== sourceId)
       const mine = baseEdges.filter((e) => e.source === sourceId)
+      if (sourceNode?.type === 'condition') {
+        const branch: GraphEdge['branch'] = slotIndex === 0 ? 'yes' : 'no'
+        const otherBranch: GraphEdge['branch'] = branch === 'yes' ? 'no' : 'yes'
+        const other = mine.find((edge) => edge.branch === otherBranch)
+          || mine.find((edge) => edge.branch === undefined && edge !== mine[slotIndex])
+        const updated: GraphEdge[] = [
+          ...(targetId ? [{ source: sourceId, target: targetId, branch }] : []),
+          ...(other ? [{ ...other, branch: otherBranch }] : []),
+        ].sort((a, b) => (a.branch === 'yes' ? -1 : b.branch === 'yes' ? 1 : 0))
+        return { ...current, edges: [...others, ...updated] }
+      }
       const nextMine = [...mine]
       if (targetId) {
         nextMine[slotIndex] = { source: sourceId, target: targetId }
@@ -178,8 +276,18 @@ function WorkflowBuilderContent() {
   }
 
   const saveWorkflow = async () => {
-    setSaving(true)
     setNotice('')
+    const conditionWithoutRules = workflow.nodes.find((node) => {
+      if (node.type !== 'condition') return false
+      const yesRule = (node.data.yes_condition || node.data.condition || '').trim()
+      const noRule = (node.data.no_condition || '').trim()
+      return !yesRule || !noRule
+    })
+    if (conditionWithoutRules) {
+      setNotice(`Define both the Yes and No conditions for "${conditionWithoutRules.data.label || 'Condition'}" before saving.`)
+      return
+    }
+    setSaving(true)
     try {
       const token = localStorage.getItem('token')
       const payload = {
@@ -232,6 +340,66 @@ function WorkflowBuilderContent() {
     }
   }
 
+  const previewBranch = async () => {
+    if (!selectedNode || selectedNode.type !== 'condition') return
+    setBranchPreviewBusy(true)
+    setBranchNotice('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/workflows/conditions/preview`,
+        {
+          yes_condition: selectedNode.data.yes_condition || selectedNode.data.condition || '',
+          no_condition: selectedNode.data.no_condition || '',
+          yes_label: selectedNode.data.yes_label || '',
+          no_label: selectedNode.data.no_label || '',
+          condition_mode: selectedNode.data.condition_mode || 'ai_prompt',
+          sample_message: branchProbe,
+        },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } },
+      )
+      setServerBranchPreview(response.data)
+      setBranchNotice('')
+    } catch (error: any) {
+      setBranchNotice(error?.response?.data?.detail || 'Could not preview this condition.')
+    } finally {
+      setBranchPreviewBusy(false)
+    }
+  }
+
+  const clarifyRules = async () => {
+    if (!selectedNode || selectedNode.type !== 'condition') return
+    setBranchClarifyBusy(true)
+    setBranchNotice('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/workflows/conditions/clarify`,
+        {
+          yes_condition: selectedNode.data.yes_condition || selectedNode.data.condition || '',
+          no_condition: selectedNode.data.no_condition || '',
+          yes_label: selectedNode.data.yes_label || '',
+          no_label: selectedNode.data.no_label || '',
+          condition_mode: 'ai_prompt',
+          sample_message: branchProbe,
+        },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } },
+      )
+      updateNodeData(selectedNode.id, {
+        condition: response.data.yes_condition,
+        yes_condition: response.data.yes_condition,
+        no_condition: response.data.no_condition,
+        yes_label: response.data.yes_label,
+        no_label: response.data.no_label,
+        condition_mode: 'ai_prompt',
+      })
+      setServerBranchPreview(null)
+      setBranchNotice('AI clarified both rules. Review the wording and preview a sample before saving.')
+    } catch (error: any) {
+      setBranchNotice(error?.response?.data?.detail || 'AI could not improve these rules.')
+    } finally {
+      setBranchClarifyBusy(false)
+    }
+  }
+
   const runTest = async () => {
     setTestBusy(true)
     setNotice('')
@@ -281,6 +449,17 @@ function WorkflowBuilderContent() {
           className="w-full min-h-11 px-3 py-2 border rounded-lg text-gray-900 focus:ring-2 focus:ring-blue-500"
         />
       </div>
+      <button
+        type="button"
+        onClick={clarifyRules}
+        disabled={branchClarifyBusy
+          || !(selectedNode.data.yes_condition || selectedNode.data.condition || '').trim()
+          || !(selectedNode.data.no_condition || '').trim()}
+        className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-violet-300 bg-violet-50 px-3 text-sm font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+      >
+        <Sparkles className="h-4 w-4" />
+        {branchClarifyBusy ? 'Improving both rules…' : 'Improve Yes & No with AI'}
+      </button>
       {(selectedNode.type === 'message' || selectedNode.type === 'menu' || selectedNode.type === 'template') && (
         <div className="space-y-3">
           <div>
@@ -312,7 +491,7 @@ function WorkflowBuilderContent() {
           )}
           {selectedNode.type === 'template' && (
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Template Name</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Saved OpenWA Message Name</label>
               <input
                 type="text"
                 value={selectedNode.data.template_name || ''}
@@ -338,24 +517,31 @@ function WorkflowBuilderContent() {
       )}
       {selectedNode.type === 'condition' && (
         <div className="space-y-3">
+          <div className="rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs text-purple-900">
+            <p className="font-semibold">Define both branch rules</p>
+            <p className="mt-1">The first matching rule wins. If neither rule matches, the flow stops as unmatched.</p>
+          </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Condition Mode</label>
             <select
-              value={selectedNode.data.condition_mode || 'auto'}
+              value={selectedNode.data.condition_mode || 'ai_prompt'}
               onChange={(event) => updateNodeData(selectedNode.id, { condition_mode: event.target.value })}
               className="w-full min-h-10 px-3 py-2 border rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-blue-500"
             >
-              <option value="auto">Hybrid (Keywords / Regex + AI)</option>
-              <option value="ai_prompt">AI Prompt</option>
+              <option value="ai_prompt">Plain English (AI-assisted)</option>
+              <option value="auto">Hybrid (Rules + AI)</option>
               <option value="keywords">Comma-separated Keywords</option>
               <option value="regex">Regex Pattern</option>
             </select>
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Condition</label>
+            <label className="block text-sm font-medium text-emerald-700 mb-1">If Yes — what condition must match?</label>
             <textarea
-              value={selectedNode.data.condition || ''}
-              onChange={(event) => updateNodeData(selectedNode.id, { condition: event.target.value })}
+              value={selectedNode.data.yes_condition || selectedNode.data.condition || ''}
+              onChange={(event) => updateNodeData(selectedNode.id, {
+                yes_condition: event.target.value,
+                condition: event.target.value,
+              })}
               className="w-full px-3 py-2 border rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-blue-500"
               rows={3}
               placeholder={
@@ -364,10 +550,102 @@ function WorkflowBuilderContent() {
                   : selectedNode.data.condition_mode === 'keywords'
                     ? 'order, tracking, delivery, ORD-'
                     : selectedNode.data.condition_mode === 'ai_prompt'
-                      ? 'Customer is asking about product pricing or stock availability'
+                      ? 'The customer gives a rating from 1 to 3 out of 5'
                       : 'Prompt, regex (/pattern/), or comma-separated keywords'
               }
             />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-red-700 mb-1">If No — what condition must match?</label>
+            <textarea
+              value={selectedNode.data.no_condition || ''}
+              onChange={(event) => updateNodeData(selectedNode.id, { no_condition: event.target.value })}
+              className="w-full px-3 py-2 border rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-red-500"
+              rows={3}
+              placeholder="Example for 4 or 5: \\b[4-5]\\b"
+            />
+            <p className="mt-1 text-xs text-slate-500">Messages matching neither rule stop here and are recorded as unmatched.</p>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-emerald-700 mb-1">Name this Yes path</label>
+              <input
+                value={selectedNode.data.yes_label || ''}
+                onChange={(event) => updateNodeData(selectedNode.id, { yes_label: event.target.value })}
+                placeholder="e.g. Low score (1–3)"
+                className="w-full min-h-10 px-3 border rounded-lg text-sm text-gray-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-red-700 mb-1">Name this No path</label>
+              <input
+                value={selectedNode.data.no_label || ''}
+                onChange={(event) => updateNodeData(selectedNode.id, { no_label: event.target.value })}
+                placeholder="e.g. High score or other"
+                className="w-full min-h-10 px-3 border rounded-lg text-sm text-gray-900"
+              />
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white p-3">
+            <label className="block text-xs font-semibold text-slate-700">Preview a customer message</label>
+            <input
+              value={branchProbe}
+              onChange={(event) => {
+                setBranchProbe(event.target.value)
+                setServerBranchPreview(null)
+              }}
+              placeholder="Try a sample message, such as: My rating is 5"
+              className="mt-2 w-full min-h-10 rounded-lg border px-3 text-sm text-slate-900"
+            />
+            <button
+              type="button"
+              onClick={previewBranch}
+              disabled={branchPreviewBusy || !branchProbe.trim()}
+              className="mt-2 inline-flex min-h-10 w-full items-center justify-center rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {branchPreviewBusy ? 'Asking the workflow runner…' : 'Preview with AI/runtime rules'}
+            </button>
+            {branchProbeResult !== null ? (
+              <div className={`mt-2 rounded-lg px-2.5 py-2 text-xs ${
+                branchProbeResult === 'yes'
+                  ? 'bg-emerald-50 text-emerald-900'
+                  : branchProbeResult === 'no'
+                    ? 'bg-blue-50 text-blue-900'
+                    : 'bg-amber-50 text-amber-900'
+              }`}>
+                <p className="font-semibold">
+                  {branchProbeResult === 'unmatched'
+                    ? 'Unmatched — no branch'
+                    : `Rule result: ${branchProbeResult === 'yes' ? 'Yes' : 'No'}`}
+                </p>
+                {branchProbeResult !== 'unmatched' && serverBranchPreview?.matched_rule && (
+                  <p className="mt-1">
+                    Why: “{serverBranchPreview.matched_rule}”
+                  </p>
+                )}
+                {branchProbeResult !== 'unmatched' && branchProbeNode?.data.label && (
+                  <p className="mt-1">
+                    Next step: {branchProbeNode.data.label}
+                  </p>
+                )}
+                {branchProbeOutput && (
+                  <p className="mt-1">
+                    Customer reply: {branchProbeOutput}
+                  </p>
+                )}
+                {branchProbeResult === 'unmatched' && (
+                  <p className="mt-1">No next step runs and no reply is sent.</p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-slate-500">
+                Preview the sample with the same interpreter used by live workflows.
+              </p>
+            )}
+            <p className="mt-2 text-[11px] text-slate-500">{branchProbeMethod}</p>
+            {branchNotice && (
+              <p className="mt-2 text-xs text-slate-600">{branchNotice}</p>
+            )}
           </div>
         </div>
       )}
@@ -506,9 +784,11 @@ function WorkflowBuilderContent() {
             return (
               <>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-700 mb-1">Yes branch →</label>
+                  <label className="block text-xs font-medium text-emerald-700 mb-1">
+                    Yes — {selectedNode.data.yes_label || 'condition matches'}
+                  </label>
                   <select
-                    value={outgoing[0]?.target || ''}
+                    value={(outgoing.find((edge) => edge.branch === 'yes') || outgoing[0])?.target || ''}
                     onChange={(e) => setOutgoingTarget(selectedNode.id, 0, e.target.value)}
                     className="w-full h-9 px-2.5 border rounded-lg text-xs text-gray-900 bg-white"
                   >
@@ -521,9 +801,11 @@ function WorkflowBuilderContent() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-red-700 mb-1">No branch →</label>
+                  <label className="block text-xs font-medium text-red-700 mb-1">
+                    No — {selectedNode.data.no_label || 'condition does not match'}
+                  </label>
                   <select
-                    value={outgoing[1]?.target || ''}
+                    value={(outgoing.find((edge) => edge.branch === 'no') || outgoing[1])?.target || ''}
                     onChange={(e) => setOutgoingTarget(selectedNode.id, 1, e.target.value)}
                     className="w-full h-9 px-2.5 border rounded-lg text-xs text-gray-900 bg-white"
                   >

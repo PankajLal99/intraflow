@@ -19,7 +19,7 @@ FEATURES = {
         "handoff": "Stops the bot and tells the customer a person will reply.",
         "ai_reply": "Uses the AI agent orchestrator (product search, order management, or customer support) to craft a reply.",
     },
-    "condition_rule": "The first outgoing edge is the yes path. The second outgoing edge is the no path. A quoted phrase in the condition must appear in the message.",
+    "condition_rule": "Define yes_condition and no_condition. The first matching branch runs; if neither matches, the trace is unmatched. Edges carry explicit branch=yes or branch=no.",
     "test": "POST /api/v1/workflows/{id}/test with {message} asks the parent agent to keep the message on this workflow, then runs the graph.",
     "parent": "The parent agent uses this workspace's use case. It blocks messages that leave the business or the workflow, and replies with a steer back onto that business.",
 }
@@ -28,11 +28,30 @@ FEATURES = {
 def _chain(nodes: List[dict], edges: List[dict]) -> Dict[str, List[str]]:
     outgoing: Dict[str, List[str]] = {node["id"]: [] for node in nodes}
     known = set(outgoing)
+    condition_ids = {str(node.get("id") or "") for node in nodes if node.get("type") == "condition"}
+    condition_edges: Dict[str, Dict[str, str]] = {node_id: {} for node_id in condition_ids}
+    legacy_condition_edges: Dict[str, List[str]] = {node_id: [] for node_id in condition_ids}
     for edge in edges:
         source = str(edge.get("source") or "")
         target = str(edge.get("target") or "")
         if source in known and target in known and source != target:
-            outgoing[source].append(target)
+            branch = str(edge.get("branch") or "").lower()
+            if source in condition_ids and branch in {"yes", "no"}:
+                condition_edges[source][branch] = target
+            elif source in condition_ids:
+                legacy_condition_edges[source].append(target)
+            else:
+                outgoing[source].append(target)
+    for source in condition_ids:
+        labeled = condition_edges[source]
+        legacy = legacy_condition_edges[source]
+        fallback = iter(legacy)
+        yes_target = labeled.get("yes") or next(fallback, "")
+        no_target = labeled.get("no") or next(fallback, "")
+        if yes_target:
+            outgoing[source].append(yes_target)
+        if no_target:
+            outgoing[source].append(no_target)
     if any(outgoing.values()):
         return outgoing
     for index in range(len(nodes) - 1):
@@ -57,15 +76,57 @@ def _matches_regex(pattern: str, message: str) -> bool:
 
 def _matches(condition: str, message: str, mode: str = "auto") -> bool:
     text = (condition or "").strip()
+    incoming = message.lower()
     if not text:
         return False
     if mode == "regex":
         return _matches_regex(text, message)
     if mode == "keywords":
         return _matches_keywords(text, message)
+    if mode == "ai_prompt":
+        negated = re.search(
+            r"\b(?:is not|isn't|does not|doesn't|not asking|not reporting)\b(?:\s+\w+){0,2}\s+(?:about|for)?\s*(.+)",
+            text,
+            re.IGNORECASE,
+        )
+        if negated:
+            terms = [
+                re.sub(r"^(?:an?|the)\s+", "", item.strip(" .!?,").lower())
+                for item in re.split(r",|\s+or\s+", negated.group(1))
+            ]
+            terms = [term for term in terms if term]
+            if terms:
+                return not any(term in incoming for term in terms)
+        rule_numbers_text = re.split(r"\bout of\b|/\d+\b", text, maxsplit=1, flags=re.IGNORECASE)[0]
+        number_words = {
+            "zero": 0,
+            "one": 1,
+            "two": 2,
+            "three": 3,
+            "four": 4,
+            "five": 5,
+            "six": 6,
+            "seven": 7,
+            "eight": 8,
+            "nine": 9,
+            "ten": 10,
+        }
+        incoming_numbers = [int(value) for value in re.findall(r"\b\d+\b", message)]
+        incoming_numbers.extend(
+            number_words[word]
+            for word in re.findall(r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten)\b", message, re.IGNORECASE)
+            if word.lower() in number_words
+        )
+        if incoming_numbers:
+            range_match = re.search(r"\b(?:from|between)\s+(-?\d+)\s+(?:to|through|and)\s+(-?\d+)\b", rule_numbers_text, re.IGNORECASE)
+            if range_match:
+                start, end = sorted((int(range_match.group(1)), int(range_match.group(2))))
+                return any(start <= value <= end for value in incoming_numbers)
+            rule_numbers = {int(value) for value in re.findall(r"\b\d+\b", rule_numbers_text)}
+            if rule_numbers:
+                return any(value in rule_numbers for value in incoming_numbers)
 
     lowered = text.lower()
-    incoming = message.lower()
     quoted = re.findall(r"['\"]([^'\"]+)['\"]", lowered)
     if quoted:
         return any(phrase.lower() in incoming for phrase in quoted)
@@ -98,6 +159,8 @@ async def _matches_async(data: Dict[str, Any], message: str) -> tuple[bool, str]
         return _matches_keywords(condition, message), "keywords"
     if mode == "regex":
         return _matches_regex(condition, message), "regex"
+    if mode == "ai_prompt" and _matches(condition, message, mode="ai_prompt"):
+        return True, "plain_english_rule"
 
     # Hybrid / auto: fast deterministic check first
     if mode in {"auto", "hybrid"}:
@@ -134,6 +197,7 @@ async def _matches_async(data: Dict[str, Any], message: str) -> tuple[bool, str]
                                 "role": "system",
                                 "content": (
                                     "Evaluate whether the customer WhatsApp message satisfies the condition. "
+                                    "Interpret number words such as one, two, three, four, and five as numbers. "
                                     'Return JSON: {"matched": true or false}.\n'
                                     f"Condition: {condition}"
                                 ),
@@ -148,7 +212,57 @@ async def _matches_async(data: Dict[str, Any], message: str) -> tuple[bool, str]
         except Exception:
             pass
 
-    return _matches(condition, message, mode="auto"), "fallback"
+    return _matches(condition, message, mode=mode), "fallback"
+
+
+def _condition_targets(edges: List[dict], source: str) -> tuple[str, str]:
+    yes_target = ""
+    no_target = ""
+    legacy: List[str] = []
+    for edge in edges:
+        if str(edge.get("source") or "") != source:
+            continue
+        target = str(edge.get("target") or "")
+        branch = str(edge.get("branch") or "").lower()
+        if branch == "yes":
+            yes_target = target
+        elif branch == "no":
+            no_target = target
+        elif target:
+            legacy.append(target)
+    legacy_iter = iter(legacy)
+    return (
+        yes_target or next(legacy_iter, ""),
+        no_target or next(legacy_iter, ""),
+    )
+
+
+def _evaluate_condition_sync(data: Dict[str, Any], message: str) -> tuple[str, str]:
+    yes_condition = str(data.get("yes_condition") or data.get("condition") or data.get("label") or "")
+    mode = str(data.get("condition_mode") or "auto").lower()
+    if _matches(yes_condition, message, mode=mode):
+        return "yes", mode
+    no_condition = str(data.get("no_condition") or "").strip()
+    if no_condition:
+        if _matches(no_condition, message, mode=mode):
+            return "no", mode
+        return "unmatched", mode
+    return "no", "legacy-complement"
+
+
+async def _evaluate_condition_async(data: Dict[str, Any], message: str) -> tuple[str, str]:
+    yes_data = {**data, "condition": data.get("yes_condition") or data.get("condition") or ""}
+    matched, method = await _matches_async(yes_data, message)
+    if matched:
+        return "yes", method
+    no_condition = str(data.get("no_condition") or "").strip()
+    if no_condition:
+        no_data = {**data, "condition": no_condition}
+        no_matched, no_method = await _matches_async(no_data, message)
+        if no_matched:
+            return "no", no_method
+        return "unmatched", f"{method}+{no_method}"
+    return "no", "legacy-complement"
 
 
 def _action_kind(data: Dict[str, Any]) -> str:
@@ -395,19 +509,12 @@ def run_workflow(definition: Dict[str, Any], message: str) -> Dict[str, Any]:
                 replies.append(text)
             current = children[0] if children else None
         elif node_type == "condition":
-            matched = _matches(
-                data.get("condition") or data.get("label") or "",
-                message,
-                mode=str(data.get("condition_mode") or "auto").lower(),
-            )
-            step["matched"] = matched
-            step["output"] = "yes" if matched else "no"
-            if not children:
-                current = None
-            elif len(children) == 1:
-                current = children[0]
-            else:
-                current = children[0] if matched else children[1]
+            branch, method = _evaluate_condition_sync(data, message)
+            step["matched"] = branch == "yes"
+            step["method"] = method
+            step["output"] = branch
+            yes_target, no_target = _condition_targets(definition.get("edges") or [], current)
+            current = yes_target if branch == "yes" else no_target if branch == "no" else None
         elif node_type == "action":
             text = _run_action(data, message)
             step["action"] = _action_kind(data)
@@ -608,21 +715,20 @@ async def run_workflow_async(
                 break
             current = children[0] if children else None
         elif node_type == "condition":
-            matched, method = await _matches_async(data, message)
-            cond_expr = str(data.get("condition") or data.get("label") or "").strip()
+            branch, method = await _evaluate_condition_async(data, message)
+            yes_expr = str(data.get("yes_condition") or data.get("condition") or data.get("label") or "").strip()
+            no_expr = str(data.get("no_condition") or "").strip()
+            no_summary = f"No rule '{no_expr}'" if no_expr else "legacy No fallback"
             step["input"] = message
-            step["matched"] = matched
+            step["matched"] = branch == "yes"
             step["method"] = method
             step["thought"] = (
-                f"Evaluated '{cond_expr}' using {method} -> {'MATCHED (yes branch)' if matched else 'NOT matched (no branch)'}."
+                f"Yes rule '{yes_expr}'; {no_summary}"
+                f" -> {branch.upper()}."
             )
-            step["output"] = "yes" if matched else "no"
-            if not children:
-                current = None
-            elif len(children) == 1:
-                current = children[0]
-            else:
-                current = children[0] if matched else children[1]
+            step["output"] = branch
+            yes_target, no_target = _condition_targets(definition.get("edges") or [], current)
+            current = yes_target if branch == "yes" else no_target if branch == "no" else None
         elif node_type == "api":
             tenant_apis = list((business or {}).get("apis") or [])
             api_id = str(data.get("api_id") or "")

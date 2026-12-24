@@ -13,6 +13,8 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [challenge, setChallenge] = useState('')
+  const [code, setCode] = useState('')
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -20,12 +22,35 @@ export default function AdminLoginPage() {
     setError('')
     try {
       const response = await axios.post(`${API}/api/v1/platform/login`, { email, password })
+      if (response.data.requires_2fa) {
+        setChallenge(response.data.challenge_token)
+        return
+      }
       localStorage.setItem('platform_token', response.data.access_token)
       localStorage.setItem('platform_admin', JSON.stringify(response.data.admin))
       localStorage.removeItem('impersonating')
       router.push('/admin')
     } catch (err: any) {
       setError(err?.response?.data?.detail || 'Login failed.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const verifyTwoFactor = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setLoading(true)
+    setError('')
+    try {
+      const response = await axios.post(`${API}/api/v1/platform/2fa/verify`, {
+        challenge_token: challenge,
+        code,
+      })
+      localStorage.setItem('platform_token', response.data.access_token)
+      localStorage.setItem('platform_admin', JSON.stringify(response.data.admin))
+      router.push('/admin')
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Verification failed.')
     } finally {
       setLoading(false)
     }
@@ -57,37 +82,56 @@ export default function AdminLoginPage() {
           <h1 className="text-2xl font-bold">Parent console</h1>
           <p className="mt-2 text-sm text-slate-300">Sign in to see every client workspace.</p>
         </div>
-        <form onSubmit={submit} className="rounded-2xl bg-white p-8 space-y-5">
+        <form onSubmit={challenge ? verifyTwoFactor : submit} className="rounded-2xl bg-white p-8 space-y-5">
           {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-          <label className="block text-sm text-gray-700">
-            Email
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              className="mt-1 w-full min-h-11 rounded-lg border px-3"
-            />
-          </label>
-          <label className="block text-sm text-gray-700">
-            Password
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              className="mt-1 w-full min-h-11 rounded-lg border px-3"
-            />
-          </label>
+          {challenge ? (
+            <>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+                Enter the code from your free authenticator app or a recovery code.
+              </div>
+              <label className="block text-sm text-gray-700">
+                Verification code
+                <input
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  autoComplete="one-time-code"
+                  className="mt-1 w-full min-h-11 rounded-lg border px-3 tracking-[0.25em]"
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="block text-sm text-gray-700">
+                Email
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  className="mt-1 w-full min-h-11 rounded-lg border px-3"
+                />
+              </label>
+              <label className="block text-sm text-gray-700">
+                Password
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="mt-1 w-full min-h-11 rounded-lg border px-3"
+                />
+              </label>
+            </>
+          )}
           <button
             type="submit"
             disabled={loading}
             className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 font-semibold text-white disabled:opacity-50"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-            Sign in
+            {challenge ? 'Verify and sign in' : 'Sign in'}
           </button>
-          {process.env.NODE_ENV === 'development' && (
+          {!challenge && process.env.NODE_ENV === 'development' && (
             <button
               type="button"
               onClick={devBypass}

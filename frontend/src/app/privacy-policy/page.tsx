@@ -4,6 +4,7 @@ import LegalShell from '@/components/LegalShell'
 export const metadata: Metadata = {
   title: 'Privacy Policy',
   description: 'How IntraFlow collects, processes, and protects WhatsApp Business and workspace data.',
+  alternates: { canonical: '/privacy-policy' },
 }
 
 export default function PrivacyPolicyPage() {
@@ -15,7 +16,7 @@ export default function PrivacyPolicyPage() {
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-slate-900">1. Information We Collect</h2>
         <p>
-          When you use IntraFlow (<strong>https://intraflow.in</strong>) or connect a WhatsApp Business Account via Meta Cloud API, we process:
+          When you use IntraFlow (<strong>https://intraflow.in</strong>) or connect a WhatsApp account through OpenWA, we process:
         </p>
         <ul className="list-disc pl-5 space-y-1">
           <li><strong>Account & Workspace Information</strong>: Business name, email address, phone number IDs, and configured workflow definitions.</li>
@@ -27,7 +28,7 @@ export default function PrivacyPolicyPage() {
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-slate-900">2. How We Use Information</h2>
         <ul className="list-disc pl-5 space-y-1">
-          <li>Deliver automated WhatsApp replies, interactive menus, Meta template messages, and media attachments on your behalf.</li>
+          <li>Deliver automated OpenWA WhatsApp replies, messages, interactive workflows, and media attachments on your behalf.</li>
           <li>Enforce Parent Agent safety, scope, and customer verification guardrails.</li>
           <li>Invoke authorized external APIs or Client MCP servers configured by your workspace administrator.</li>
           <li>Provide live inbox syncing, notifications, and glass-box analytics to authorized workspace members.</li>
@@ -37,7 +38,7 @@ export default function PrivacyPolicyPage() {
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-slate-900">3. Data Sharing & Third-Party Processors</h2>
         <p>
-          We do not sell your personal or customer data. Data is shared only with infrastructure and messaging providers required to operate your workflows—specifically Meta Platforms (WhatsApp Cloud API), your configured LLM provider, and any Client MCP or external APIs explicitly connected by your workspace admin.
+          We do not sell your personal or customer data. Data is shared only with infrastructure and messaging providers required to operate your workflows—specifically the OpenWA gateway, your configured LLM provider, and any external APIs explicitly connected by your workspace admin.
         </p>
       </section>
 
@@ -53,7 +54,7 @@ export default function PrivacyPolicyPage() {
       <section id="honest-pricing" className="space-y-2">
         <h2 className="text-lg font-semibold text-slate-900">5. Honest Pricing &amp; Usage Allocation</h2>
         <p className="text-sm text-slate-600">
-          IntraFlow operates on a strictly usage-based model with no fixed monthly subscriptions. Each usage charge is transparently allocated across:
+          IntraFlow is currently free during launch. Plan allowances limit monthly use and may support future paid pricing:
         </p>
         <ul className="list-disc pl-5 space-y-1 text-sm text-slate-600">
           <li><strong>~35% WhatsApp Gateway &amp; Message Delivery</strong>: Dedicated WhatsApp session routing, media/PDF delivery, and queue reliability.</li>

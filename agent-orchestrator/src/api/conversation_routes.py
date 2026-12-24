@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agents.parent_agent import review_outbound
 from src.auth.jwt import get_current_user
+from src.billing.usage_limits import require_monthly_message_capacity
 from src.database.connection import get_db
 from src.database.models import Conversation, ConversationStatus, Message, Tenant, User
 
@@ -302,6 +303,8 @@ async def send_message(
     review = await review_outbound(caption, filename, payload, content_type)
     if not review.allow:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=review.message or "Blocked by the parent agent.")
+    if conversation.session_id not in {"workflow-test", "simulator"}:
+        await require_monthly_message_capacity(db, tenant_id)
 
     attachment = None
     if payload:

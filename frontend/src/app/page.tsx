@@ -4,11 +4,26 @@ import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { 
   MessageSquare, Zap, Shield, BarChart3, Bot, 
-  Workflow, Clock, CheckCircle2, ArrowRight, Star,
-  Users, Globe, Lock, TrendingUp, Menu, X
+  Workflow, CheckCircle2, ArrowRight,
+  Users, TrendingUp, Menu, X
 } from 'lucide-react'
 
 export default function LandingPage() {
+  const productSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: 'IntraFlow',
+    applicationCategory: 'BusinessApplication',
+    operatingSystem: 'Web',
+    description: 'OpenWA WhatsApp automation with visual workflows, AI-assisted conditions, branch testing, and delivery traces.',
+    url: 'https://intraflow.in',
+    offers: {
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: 'INR',
+      priceSpecification: { '@type': 'UnitPriceSpecification', unitText: 'month' },
+    },
+  }
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
 
@@ -23,103 +38,85 @@ export default function LandingPage() {
   const features = [
     {
       icon: Bot,
-      title: 'AI-Powered Agents',
-      description: 'Intelligent agents that understand context and handle complex conversations with LangChain integration.',
+      title: 'AI-assisted routing',
+      description: 'Describe Yes and No conditions in plain English, preview the branch, then test the exact trace.',
       color: 'from-blue-500 to-cyan-500'
     },
     {
       icon: Workflow,
-      title: 'Visual Workflow Builder',
-      description: 'Drag-and-drop interface to create sophisticated automation workflows without coding.',
+      title: 'OpenWA workflow builder',
+      description: 'Build trigger, condition, message, action, and API steps without changing WhatsApp code.',
       color: 'from-purple-500 to-pink-500'
     },
     {
       icon: Shield,
-      title: 'Parent Agent Guardrails',
-      description: '5-stage safety system ensures compliance and protects your brand reputation.',
+      title: 'Business guardrails',
+      description: 'Keep replies inside the selected business context before a workflow sends anything.',
       color: 'from-green-500 to-emerald-500'
     },
     {
       icon: BarChart3,
-      title: 'Real-time Analytics',
-      description: 'Track performance, engagement, and ROI with comprehensive dashboards.',
+      title: 'Visible execution traces',
+      description: 'See every reached step, selected branch, reply, and delivery record.',
       color: 'from-orange-500 to-red-500'
     },
     {
       icon: Users,
-      title: 'Multi-Tenant Architecture',
-      description: 'Enterprise-grade isolation with dedicated resources for each organization.',
+      title: 'Separate workspaces',
+      description: 'Each customer gets isolated workflows, sessions, chats, groups, and usage.',
       color: 'from-indigo-500 to-blue-500'
     },
     {
       icon: Zap,
-      title: 'Instant Deployment',
-      description: 'Go live in minutes with our pre-configured templates and integrations.',
+      title: 'QR to live messaging',
+      description: 'Pair the business WhatsApp through OpenWA, test safely, and activate one workflow.',
       color: 'from-yellow-500 to-orange-500'
     }
   ]
 
   const stats = [
-    { label: 'Messages Processed', value: '10M+', icon: MessageSquare },
-    { label: 'Automation Rate', value: '95%', icon: Bot },
-    { label: 'Response Time', value: '<2s', icon: Clock },
-    { label: 'Customer Satisfaction', value: '4.9/5', icon: Star }
+    { label: 'Visual Builder', value: 'No code', icon: Workflow },
+    { label: 'Conversation Guardrails', value: 'Built in', icon: Shield },
+    { label: 'Workspace Isolation', value: 'Multi-tenant', icon: Users },
+    { label: 'Live Flow Traces', value: 'Step by step', icon: BarChart3 }
   ]
 
   const pricing = [
     {
-      name: 'WhatsApp Messaging',
-      slug: 'payg-messaging',
-      price: '₹0.30',
-      period: '/ message',
-      description: 'Includes WhatsApp Gateway + Cloud Server — zero fixed fee',
+      name: 'Starter',
+      slug: 'starter',
+      price: '₹0',
+      period: '/ month',
+      description: 'For one team validating a first WhatsApp workflow',
       features: [
-        'Compare: Meta Marketing ₹0.8631 / msg',
-        'Text, images, PDFs & group broadcasts',
-        'Runs on your paired WhatsApp number',
-        'Flexible local templates (no 24h lock)',
-        'Day-by-day & per-group usage breakdown'
+        '2 active or draft workflows',
+        '50 live messages + 100 additional messages',
+        'Business-context onboarding',
+        'Sample workflows and live simulator'
       ],
-      cta: 'Start Free',
+      cta: 'Start with Starter',
       popular: false
     },
     {
-      name: 'AI Workflows & Replies',
-      slug: 'ai-workflows',
-      price: '₹0.30',
-      period: '/ AI run',
-      description: '2-way AI automation + ₹0.30/msg cloud delivery',
+      name: 'Professional',
+      slug: 'professional',
+      price: '₹0',
+      period: '/ month',
+      description: 'For teams operating multiple customer journeys',
       features: [
-        'Everything in WhatsApp Messaging',
-        '2-way AI customer & group replies',
-        'Automated bills, ledgers & attendance alerts',
-        'Built-in Parent Guard & MCP tool actions',
-        'Live usage & savings tracker (INR & USD)',
-        'No fixed monthly subscription'
+        'Unlimited workflows',
+        '50 live messages + 100 additional messages',
+        'AI agents, groups, and live analytics',
+        'Visual builder and execution traces'
       ],
       cta: 'Get Started',
       popular: true
     },
-    {
-      name: 'Enterprise Volume',
-      slug: 'enterprise',
-      price: 'Custom',
-      period: '',
-      description: 'High-volume teams & custom AI',
-      features: [
-        'Discounted per-message & AI volume rates',
-        'Multi-number WhatsApp sessions',
-        'Custom AI workflow training',
-        'Dedicated support & SLA guarantee',
-        'White-label option & API access'
-      ],
-      cta: 'Contact Sales',
-      popular: false
-    }
   ]
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(productSchema) }} />
       {/* Navigation */}
       <nav className={`fixed top-0 w-full z-50 transition-all duration-300 ${
         scrolled ? 'bg-white/95 backdrop-blur-md shadow-lg' : 'bg-transparent'
@@ -141,7 +138,8 @@ export default function LandingPage() {
               <a href="#features" className="text-gray-700 hover:text-blue-600 transition">Features</a>
               <a href="#screenshots" className="text-gray-700 hover:text-blue-600 transition">Screenshots</a>
               <a href="#pricing" className="text-gray-700 hover:text-blue-600 transition">Pricing</a>
-              <Link href="/privacy-policy" className="text-gray-700 hover:text-blue-600 transition">Privacy</Link>
+              <Link href="/tutorial" className="text-gray-700 hover:text-blue-600 transition">Tutorial</Link>
+              <Link href="/openwa-whatsapp-automation" className="text-gray-700 hover:text-blue-600 transition">OpenWA</Link>
               <Link href="/login" className="text-gray-700 hover:text-blue-600 transition">
                 Login
               </Link>
@@ -149,7 +147,7 @@ export default function LandingPage() {
                 href="/#pricing" 
                 className="bg-gradient-to-r from-blue-600 to-purple-600 text-white px-6 py-2 rounded-lg hover:shadow-lg transition-all transform hover:scale-105"
               >
-                Get Started Free
+                View plans
               </Link>
             </div>
 
@@ -157,6 +155,7 @@ export default function LandingPage() {
             <button 
               className="md:hidden"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
             >
               {mobileMenuOpen ? <X /> : <Menu />}
             </button>
@@ -169,10 +168,10 @@ export default function LandingPage() {
             <div className="px-4 py-4 space-y-3">
               <a href="#features" className="block text-gray-700 hover:text-blue-600">Features</a>
               <a href="#pricing" className="block text-gray-700 hover:text-blue-600">Pricing</a>
-              <a href="#about" className="block text-gray-700 hover:text-blue-600">About</a>
+              <Link href="/tutorial" className="block text-gray-700 hover:text-blue-600">Tutorial</Link>
               <Link href="/login" className="block text-gray-700 hover:text-blue-600">Login</Link>
               <Link href="/#pricing" className="block bg-blue-600 text-white px-4 py-2 rounded-lg text-center">
-                Get Started Free
+                View plans
               </Link>
             </div>
           </div>
@@ -184,32 +183,34 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto text-center">
           <div className="inline-block mb-4">
             <span className="bg-blue-100 text-blue-600 px-4 py-2 rounded-full text-sm font-semibold">
-              🚀 Now with AI-Powered Automation
+              OpenWA WhatsApp automation
             </span>
           </div>
           
           <h1 className="text-5xl md:text-7xl font-bold text-gray-900 mb-6 leading-tight">
-            Automate Your
-            <span className="bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent"> WhatsApp </span>
-            Conversations
+            Pair WhatsApp.
+            <span className="bg-gradient-to-r from-emerald-500 via-blue-600 to-purple-600 bg-clip-text text-transparent"> Build the flow. </span>
+            See every step.
           </h1>
           
           <p className="text-xl md:text-2xl text-gray-600 mb-8 max-w-3xl mx-auto">
-            Build intelligent chatbots with visual workflows, AI agents, and enterprise-grade security. 
-            No coding required.
+            Connect your business WhatsApp with OpenWA, turn plain-English rules into workflows, test every branch, and activate when the trace is correct.
           </p>
 
           <div className="flex flex-col sm:flex-row gap-4 justify-center mb-12">
             <Link 
-              href="/#pricing"
+              href="/signup?plan=starter"
               className="group bg-gradient-to-r from-blue-600 to-purple-600 text-white px-8 py-4 rounded-xl hover:shadow-2xl transition-all transform hover:scale-105 flex items-center justify-center space-x-2"
             >
-              <span className="font-semibold">Start Free Trial</span>
+              <span className="font-semibold">Create OpenWA workspace</span>
               <ArrowRight className="h-5 w-5 group-hover:translate-x-1 transition-transform" />
             </Link>
-            <button className="border-2 border-gray-300 text-gray-700 px-8 py-4 rounded-xl hover:border-blue-600 hover:text-blue-600 transition-all">
-              Watch Demo
-            </button>
+            <Link
+              href="/demo"
+              className="border-2 border-gray-300 text-gray-700 px-8 py-4 rounded-xl hover:border-blue-600 hover:text-blue-600 transition-all"
+            >
+              View 3-minute demo
+            </Link>
           </div>
 
           {/* Stats */}
@@ -230,10 +231,10 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4">
           <div className="text-center mb-16">
             <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4">
-              Powerful Features for Modern Business
+              Everything runs through your OpenWA session
             </h2>
             <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-              Everything you need to create, deploy, and manage intelligent WhatsApp automation
+              One primary path: pair your phone, test the workflow, review the trace, then go live.
             </p>
           </div>
 
@@ -259,10 +260,10 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4">
           <div className="text-center mb-16">
             <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4">
-              Get Started in 3 Simple Steps
+              OpenWA onboarding in three steps
             </h2>
             <p className="text-xl text-gray-600">
-              From setup to automation in minutes
+              No parallel messaging provider or Meta approval flow to configure.
             </p>
           </div>
 
@@ -270,20 +271,20 @@ export default function LandingPage() {
             {[
               {
                 step: '01',
-                title: 'Connect Your WhatsApp',
-                description: 'Scan QR code to connect your WhatsApp Business account securely',
+                title: 'Pair the business WhatsApp',
+                description: 'Scan an OpenWA QR code from Linked Devices and confirm the session is connected.',
                 icon: MessageSquare
               },
               {
                 step: '02',
-                title: 'Build Your Workflow',
-                description: 'Use our visual builder to create automation workflows with drag-and-drop',
+                title: 'Build and test the workflow',
+                description: 'Write Yes and No conditions in plain English and preview every route.',
                 icon: Workflow
               },
               {
                 step: '03',
-                title: 'Go Live & Scale',
-                description: 'Deploy instantly and let AI handle conversations while you focus on growth',
+                title: 'Activate and monitor',
+                description: 'Set the tested workflow live and watch chats, deliveries, and execution traces.',
                 icon: TrendingUp
               }
             ].map((step, index) => (
@@ -318,7 +319,7 @@ export default function LandingPage() {
               See IntraFlow in Action
             </h2>
             <p className="text-lg text-gray-600 max-w-2xl mx-auto">
-              Real-time WhatsApp Web inbox, visual MCP workflow builder, and glass-box agent telemetry.
+              Product-style previews of the OpenWA inbox, visual workflow builder, and execution trace.
             </p>
           </div>
 
@@ -354,7 +355,7 @@ export default function LandingPage() {
               </div>
               <div className="p-4 bg-white border-t border-slate-200">
                 <h3 className="font-bold text-slate-900">WhatsApp Web Inbox</h3>
-                <p className="text-xs text-slate-600 mt-1">Unread filters, desktop alerts, inline PDF/image cards, and Meta template previews.</p>
+                <p className="text-xs text-slate-600 mt-1">Unread filters, desktop alerts, inline PDF/image cards, and OpenWA messages.</p>
               </div>
             </div>
 
@@ -424,7 +425,7 @@ export default function LandingPage() {
                 </div>
               </div>
               <div className="p-4 bg-white border-t border-slate-200">
-                <h3 className="font-bold text-slate-900">Glass-Box Live Telemetry</h3>
+                <h3 className="font-bold text-slate-900">Live execution telemetry</h3>
                 <p className="text-xs text-slate-600 mt-1">Inspect every incoming message, AI decision, MCP call, and agent thought in real time.</p>
               </div>
             </div>
@@ -437,14 +438,14 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4">
           <div className="text-center mb-16">
             <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4">
-              Usage-Based Pricing in INR (₹)
+              Choose the right workspace
             </h2>
             <p className="text-xl text-gray-600">
-              No fixed monthly plans — pay only for messages sent and AI workflows run
+              Start with the limits you need and grow without rebuilding your workflows.
             </p>
           </div>
 
-          <div className="grid md:grid-cols-3 gap-8 max-w-6xl mx-auto">
+          <div className="grid md:grid-cols-2 gap-8 max-w-4xl mx-auto">
             {pricing.map((plan, index) => (
               <div 
                 key={index}
@@ -465,7 +466,7 @@ export default function LandingPage() {
                   <p className="text-gray-600 mb-4">{plan.description}</p>
                   <div className="flex items-baseline justify-center">
                     <span className="text-5xl font-bold text-gray-900">{plan.price}</span>
-                    <span className="text-gray-600 ml-2">{plan.period}{plan.price !== 'Custom' ? '*' : ''}</span>
+                    <span className="text-gray-600 ml-2">{plan.period}</span>
                   </div>
                 </div>
 
@@ -492,10 +493,7 @@ export default function LandingPage() {
             ))}
           </div>
           <p className="text-center text-xs text-gray-500 mt-8">
-            * Honest Pricing Policy: Usage rates include ~35% WhatsApp gateway delivery, ~35% cloud server &amp; rendering, and ~30% platform engineering &amp; support.{' '}
-            <Link href="/privacy-policy#honest-pricing" className="underline hover:text-gray-700">
-              View policy
-            </Link>
+            Free launch period: Starter and Professional plans include the shown allowances with no platform fee or usage charge for now.
           </p>
         </div>
       </section>
@@ -504,21 +502,24 @@ export default function LandingPage() {
       <section className="py-20 bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600">
         <div className="max-w-4xl mx-auto text-center px-4">
           <h2 className="text-4xl md:text-5xl font-bold text-white mb-6">
-            Ready to Transform Your WhatsApp Communication?
+            Pair one OpenWA session and test your first route today.
           </h2>
           <p className="text-xl text-blue-100 mb-8">
-            Join thousands of businesses automating customer conversations with IntraFlow
+            Start free during launch, see the included allowance, and change plans inside onboarding.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link
-              href="/#pricing"
+              href="/signup?plan=starter"
               className="bg-white text-blue-600 px-8 py-4 rounded-xl font-semibold hover:shadow-2xl transition-all transform hover:scale-105"
             >
-              Start Free 14-Day Trial
+              Start free
             </Link>
-            <button className="border-2 border-white text-white px-8 py-4 rounded-xl hover:bg-white hover:text-blue-600 transition-all">
-              Schedule Demo
-            </button>
+            <Link
+              href="/tutorial"
+              className="border-2 border-white text-white px-8 py-4 rounded-xl hover:bg-white hover:text-blue-600 transition-all"
+            >
+              Read the tutorial
+            </Link>
           </div>
         </div>
       </section>
@@ -539,17 +540,19 @@ export default function LandingPage() {
             <div>
               <h4 className="font-semibold mb-4">Product</h4>
               <ul className="space-y-2 text-gray-400">
-                <li><a href="#" className="hover:text-white transition">Features</a></li>
-                <li><a href="#" className="hover:text-white transition">Pricing</a></li>
-                <li><a href="#" className="hover:text-white transition">Documentation</a></li>
+                <li><a href="#features" className="hover:text-white transition">Features</a></li>
+                <li><a href="#pricing" className="hover:text-white transition">Pricing</a></li>
+                <li><Link href="/tutorial" className="hover:text-white transition">Tutorial</Link></li>
+                <li><Link href="/demo" className="hover:text-white transition">Guided demo</Link></li>
+                <li><Link href="/openwa-whatsapp-automation" className="hover:text-white transition">OpenWA automation</Link></li>
+                <li><Link href="/whatsapp-automation-pricing-india" className="hover:text-white transition">India pricing</Link></li>
               </ul>
             </div>
             <div>
               <h4 className="font-semibold mb-4">Company</h4>
               <ul className="space-y-2 text-gray-400">
-                <li><a href="#" className="hover:text-white transition">About</a></li>
-                <li><a href="#" className="hover:text-white transition">Blog</a></li>
-                <li><a href="#" className="hover:text-white transition">Careers</a></li>
+                <li><Link href="/#screenshots" className="hover:text-white transition">Product preview</Link></li>
+                <li><Link href="/login" className="hover:text-white transition">Sign in</Link></li>
               </ul>
             </div>
             <div>

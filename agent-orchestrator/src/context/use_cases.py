@@ -11,6 +11,11 @@ def _step(step_id: str, step_type: str, **data: str) -> Dict[str, Any]:
             "label": data.get("label", ""),
             "message": data.get("message", ""),
             "condition": data.get("condition", ""),
+            "yes_condition": data.get("yes_condition", ""),
+            "no_condition": data.get("no_condition", ""),
+            "condition_mode": data.get("condition_mode", ""),
+            "yes_label": data.get("yes_label", ""),
+            "no_label": data.get("no_label", ""),
             "action": data.get("action", ""),
         },
     }
@@ -56,8 +61,8 @@ USE_CASES: List[Dict[str, Any]] = [
                 ],
                 [
                     {"source": "start", "target": "check"},
-                    {"source": "check", "target": "yes"},
-                    {"source": "check", "target": "no"},
+                    {"source": "check", "target": "yes", "branch": "yes"},
+                    {"source": "check", "target": "no", "branch": "no"},
                 ],
             ),
             _workflow(
@@ -103,8 +108,8 @@ USE_CASES: List[Dict[str, Any]] = [
                 ],
                 [
                     {"source": "start", "target": "check"},
-                    {"source": "check", "target": "yes"},
-                    {"source": "check", "target": "no"},
+                    {"source": "check", "target": "yes", "branch": "yes"},
+                    {"source": "check", "target": "no", "branch": "no"},
                 ],
             ),
             _workflow(
@@ -118,8 +123,8 @@ USE_CASES: List[Dict[str, Any]] = [
                 ],
                 [
                     {"source": "start", "target": "check"},
-                    {"source": "check", "target": "yes"},
-                    {"source": "check", "target": "no"},
+                    {"source": "check", "target": "yes", "branch": "yes"},
+                    {"source": "check", "target": "no", "branch": "no"},
                 ],
             ),
         ],
@@ -155,8 +160,8 @@ USE_CASES: List[Dict[str, Any]] = [
                 ],
                 [
                     {"source": "start", "target": "check"},
-                    {"source": "check", "target": "yes"},
-                    {"source": "check", "target": "no"},
+                    {"source": "check", "target": "yes", "branch": "yes"},
+                    {"source": "check", "target": "no", "branch": "no"},
                 ],
             ),
             _workflow(
@@ -170,8 +175,8 @@ USE_CASES: List[Dict[str, Any]] = [
                 ],
                 [
                     {"source": "start", "target": "check"},
-                    {"source": "check", "target": "yes"},
-                    {"source": "check", "target": "no"},
+                    {"source": "check", "target": "yes", "branch": "yes"},
+                    {"source": "check", "target": "no", "branch": "no"},
                 ],
             ),
         ],
@@ -191,14 +196,24 @@ USE_CASES: List[Dict[str, Any]] = [
                 "Treat 1 to 3 as a low score and ask what to change. Treat other replies as a high score.",
                 [
                     _step("start", "trigger", label="Customer sends a score"),
-                    _step("check", "condition", label="Low score", condition="message contains '1' or '2' or '3'"),
+                    _step(
+                        "check",
+                        "condition",
+                        label="Low score (1–3)?",
+                        condition="The customer gives a rating from 1 to 3 out of 5",
+                        yes_condition="The customer gives a rating from 1 to 3 out of 5",
+                        no_condition="The customer gives a rating from 4 to 5 out of 5",
+                        condition_mode="ai_prompt",
+                        yes_label="Low score (1–3)",
+                        no_label="High score or other",
+                    ),
                     _step("yes", "message", label="Ask what to change", message="Sorry it missed the mark. What should we change?"),
                     _step("no", "message", label="Thank them", message="Thanks for the high score. Anything else we should know?"),
                 ],
                 [
                     {"source": "start", "target": "check"},
-                    {"source": "check", "target": "yes"},
-                    {"source": "check", "target": "no"},
+                    {"source": "check", "target": "yes", "branch": "yes"},
+                    {"source": "check", "target": "no", "branch": "no"},
                 ],
             ),
             _workflow(

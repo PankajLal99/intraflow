@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     """Application settings"""
     
     # Application
-    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
+    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "production")
     PORT: int = int(os.getenv("PORT", "8000"))
     DEBUG: bool = os.getenv("DEBUG", "false").lower() == "true"
     
@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     JWT_SECRET: str = os.getenv("JWT_SECRET", secrets.token_urlsafe(32))
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRATION_HOURS: int = 24
+    ALLOW_DEV_AUTH: bool = os.getenv("ALLOW_DEV_AUTH", "false").lower() == "true"
+    MFA_ENCRYPTION_KEY: str = os.getenv("MFA_ENCRYPTION_KEY", "")
+    MFA_MODE: Literal["off", "optional", "admin_required"] = os.getenv(
+        "MFA_MODE",
+        "admin_required" if os.getenv("ENVIRONMENT", "production") != "development" else "optional",
+    )
+    OPENWA_OTP_SESSION_ID: str = os.getenv("OPENWA_OTP_SESSION_ID", "")
     PLATFORM_ADMIN_EMAIL: str = os.getenv("PLATFORM_ADMIN_EMAIL", "")
     PLATFORM_ADMIN_PASSWORD: str = os.getenv("PLATFORM_ADMIN_PASSWORD", "")
     
@@ -64,6 +71,15 @@ class Settings(BaseSettings):
     PRODUCT_API_KEY: str = os.getenv("PRODUCT_API_KEY", "")
     ORDER_API_URL: str = os.getenv("ORDER_API_URL", "")
     ORDER_API_KEY: str = os.getenv("ORDER_API_KEY", "")
+
+    # Email notifications
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "")
+    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USER: str = os.getenv("SMTP_USER", "")
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+    SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "noreply@intraflow.local")
+    SUPPORT_EMAIL: str = os.getenv("SUPPORT_EMAIL", "info@intratechnosolutions.com")
+    FRONTEND_ORIGINS: str = os.getenv("FRONTEND_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,https://intraflow.in")
     
     # Rate Limiting
     RATE_LIMIT_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))

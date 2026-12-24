@@ -10,8 +10,9 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
-from src.auth.jwt import create_access_token, get_current_user
+from src.auth.jwt import create_access_token, get_current_user, require_tenant_roles
 from src.billing.plans import plan_label, plan_value
+from src.billing.usage_limits import message_limits_for_tenant
 from src.auth.password import hash_password, verify_password
 from src.database.connection import get_db
 from src.database.models import Tenant, TenantUser
@@ -41,6 +42,7 @@ class MCPKeyCreate(BaseModel):
 
 def _payload(user: TenantUser, tenant: Tenant, impersonated_by: str | None = None) -> dict:
     ctx = dict(tenant.context or {})
+    limits = message_limits_for_tenant(tenant)
     guard_mode = str(ctx.get("parent_guard_mode") or "fast_hybrid").lower()
     if guard_mode not in VALID_GUARD_MODES:
         guard_mode = "fast_hybrid"
@@ -53,7 +55,9 @@ def _payload(user: TenantUser, tenant: Tenant, impersonated_by: str | None = Non
             "plan_label": plan_label(tenant.plan),
             "status": tenant.status.value if hasattr(tenant.status, "value") else str(tenant.status),
             "max_workflows": tenant.max_workflows,
-            "max_messages_per_month": tenant.max_messages_per_month,
+            "included_messages_per_month": limits["included_messages_per_month"],
+            "additional_messages_per_month": limits["additional_messages_per_month"],
+            "max_messages_per_month": limits["max_messages_per_month"],
             "use_case": ctx.get("use_case") or None,
             "use_case_name": ctx.get("use_case_name") or None,
             "business_description": ctx.get("business_description") or "",
@@ -103,6 +107,18 @@ async def update_settings(
     tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
     if user is None or tenant is None or user.tenant_id != tenant.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+    privileged_fields = (
+        request.workspace_name is not None
+        or request.parent_guard_mode is not None
+        or request.builder_model is not None
+        or request.allowed_topics is not None
+        or request.blocked_topics is not None
+        or request.auto_reply_enabled is not None
+        or request.auto_morning_stock_enabled is not None
+        or request.allowed_auto_events is not None
+    )
+    if privileged_fields and current_user.get("role") not in {"owner", "admin"}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Owner or admin access required for workspace settings.")
 
     if request.workspace_name is not None:
         name = request.workspace_name.strip()
@@ -117,6 +133,7 @@ async def update_settings(
         if len(request.new_password) < 8:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Use a new password of at least 8 characters.")
         user.password_hash = hash_password(request.new_password)
+        user.token_version = int(user.token_version or 0) + 1
 
     ctx = dict(tenant.context or {})
     ctx_changed = False
@@ -162,7 +179,7 @@ async def update_settings(
 @router.post("/mcp-keys")
 async def create_mcp_key(
     request: MCPKeyCreate,
-    current_user: Dict = Depends(get_current_user),
+    current_user: Dict = Depends(require_tenant_roles("owner", "admin")),
     db: AsyncSession = Depends(get_db),
 ):
     """Mint a 365-day workspace-scoped MCP API key for ChatGPT, Gemini, Claude, Cursor, or Antigravity."""
@@ -180,6 +197,7 @@ async def create_mcp_key(
             "tenant_id": str(tenant.id),
             "email": user.email,
             "role": role_str,
+            "token_version": int(user.token_version or 0),
             "token_type": "mcp_api_key",
             "jti": key_id,
         },

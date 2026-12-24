@@ -10,22 +10,34 @@ PLANS = {
     "starter": {
         "id": "starter",
         "label": "Starter",
+        "monthly_inr": 0,
+        "description": "For a small team launching its first WhatsApp automation.",
         "enum": TenantPlan.STARTER,
         "max_workflows": 2,
-        "max_messages_per_month": 5000,
+        "included_messages_per_month": 50,
+        "additional_messages_per_month": 100,
+        "max_messages_per_month": 150,
     },
     "professional": {
         "id": "professional",
         "label": "Professional",
+        "monthly_inr": 0,
+        "description": "For teams running multiple customer journeys at scale.",
         "enum": TenantPlan.BUSINESS,
         "max_workflows": None,
-        "max_messages_per_month": 50000,
+        "included_messages_per_month": 50,
+        "additional_messages_per_month": 100,
+        "max_messages_per_month": 150,
     },
     "enterprise": {
         "id": "enterprise",
         "label": "Enterprise",
+        "monthly_inr": None,
+        "description": "Custom limits, rollout support, and commercial terms.",
         "enum": TenantPlan.ENTERPRISE,
         "max_workflows": None,
+        "included_messages_per_month": None,
+        "additional_messages_per_month": None,
         "max_messages_per_month": None,
     },
 }
@@ -76,8 +88,13 @@ def public_plans() -> list[dict]:
         {
             "id": spec["id"],
             "label": spec["label"],
+            "description": spec["description"],
+            "monthly_inr": spec["monthly_inr"],
             "max_workflows": spec["max_workflows"],
+            "included_messages_per_month": spec["included_messages_per_month"],
+            "additional_messages_per_month": spec["additional_messages_per_month"],
             "max_messages_per_month": spec["max_messages_per_month"],
         }
         for spec in PLANS.values()
+        if spec["id"] != "enterprise"
     ]

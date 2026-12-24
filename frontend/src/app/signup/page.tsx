@@ -6,15 +6,18 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import axios from 'axios'
 import { API, nextWorkspacePath, storeCustomerSession } from '@/lib/workspace'
 import { 
-  Mail, Lock, Building, Eye, EyeOff, CheckCircle2, 
+  Mail, Lock, Building, Phone, Eye, EyeOff, CheckCircle2,
   AlertCircle, Loader2, ArrowRight, MessageSquare 
 } from 'lucide-react'
 
-const PLAN_IDS = ['starter', 'professional', 'enterprise']
+const PLAN_IDS = ['starter', 'professional']
 const PLAN_NAMES: Record<string, string> = {
   starter: 'Starter',
   professional: 'Professional',
-  enterprise: 'Enterprise',
+}
+const PLAN_DETAILS: Record<string, { price: string; allowance: string; workflows: string }> = {
+  starter: { price: '₹0 during launch', allowance: '50 included live messages + 100 extra', workflows: '2 workflows' },
+  professional: { price: '₹0 during launch', allowance: '50 included live messages + 100 extra', workflows: 'Unlimited workflows' },
 }
 
 export default function SignupPage() {
@@ -32,6 +35,7 @@ function SignupForm() {
   const [plan, setPlan] = useState(PLAN_IDS.includes(requestedPlan) ? requestedPlan : '')
   const [formData, setFormData] = useState({
     email: '',
+    phoneNumber: '',
     password: '',
     confirmPassword: '',
     tenantName: ''
@@ -90,9 +94,14 @@ function SignupForm() {
     } else if (formData.tenantName.length < 2) {
       newErrors.tenantName = 'Company name must be at least 2 characters'
     }
+    if (!formData.phoneNumber.trim()) {
+      newErrors.phoneNumber = 'Verified WhatsApp number is required'
+    } else if (formData.phoneNumber.replace(/\D/g, '').length < 10) {
+      newErrors.phoneNumber = 'Enter a valid WhatsApp number with country code'
+    }
 
     if (!PLAN_IDS.includes(plan)) {
-      newErrors.plan = 'Choose Starter, Professional, or Enterprise.'
+      newErrors.plan = 'Choose Starter or Professional.'
     }
 
     setErrors(newErrors)
@@ -116,6 +125,7 @@ function SignupForm() {
           email: formData.email,
           password: formData.password,
           tenant_name: formData.tenantName,
+          phone_number: formData.phoneNumber,
           plan,
         }
       )
@@ -158,8 +168,8 @@ function SignupForm() {
               IntraFlow
             </span>
           </Link>
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">Create your account</h1>
-          <p className="text-gray-600">Start automating your WhatsApp conversations</p>
+          <h1 className="text-3xl font-bold text-gray-900 mb-2">Create your OpenWA workspace</h1>
+          <p className="text-gray-600">Choose a plan now, then pair WhatsApp and test a draft workflow.</p>
         </div>
 
         {/* Form Card */}
@@ -198,6 +208,14 @@ function SignupForm() {
               <p className="mt-2 text-xs text-gray-500">
                 <Link href="/#pricing" className="text-blue-600 hover:text-blue-700">Compare plans</Link>
               </p>
+              {plan && (
+                <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                  <p className="font-semibold">{PLAN_NAMES[plan]} · {PLAN_DETAILS[plan].price}</p>
+                  <p>{PLAN_DETAILS[plan].allowance} · {PLAN_DETAILS[plan].workflows}</p>
+                  <p>Launch pricing: ₹0. No message or AI-run charge for now.</p>
+                  <p className="mt-1 text-amber-800">Use an established WhatsApp number through Linked Devices. Do not switch to a new number, send spam, or share your OTP/QR.</p>
+                </div>
+              )}
             </div>
 
             {/* Email */}
@@ -226,6 +244,26 @@ function SignupForm() {
             </div>
 
             {/* Company Name */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                WhatsApp number
+              </label>
+              <div className="relative">
+                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
+                <input
+                  type="tel"
+                  value={formData.phoneNumber}
+                  onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
+                  className={`w-full pl-10 pr-4 py-3 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent ${
+                    errors.phoneNumber ? 'border-red-300 bg-red-50' : 'border-gray-300'
+                  }`}
+                  placeholder="+91 98765 43210"
+                />
+              </div>
+              <p className="mt-1 text-xs text-gray-500">We use this for free WhatsApp OTP verification and account support.</p>
+              {errors.phoneNumber && <p className="mt-1 text-sm text-red-600">{errors.phoneNumber}</p>}
+            </div>
+
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Company name
@@ -356,13 +394,13 @@ function SignupForm() {
               />
               <label className="text-sm text-gray-600">
                 I agree to the{' '}
-                <a href="#" className="text-blue-600 hover:text-blue-700 font-medium">
+                <Link href="/terms" className="text-blue-600 hover:text-blue-700 font-medium">
                   Terms of Service
-                </a>{' '}
+                </Link>{' '}
                 and{' '}
-                <a href="#" className="text-blue-600 hover:text-blue-700 font-medium">
+                <Link href="/privacy-policy" className="text-blue-600 hover:text-blue-700 font-medium">
                   Privacy Policy
-                </a>
+                </Link>
               </label>
             </div>
 
@@ -415,7 +453,7 @@ function SignupForm() {
           <div className="flex items-center justify-center space-x-6 text-sm text-gray-600">
             <div className="flex items-center space-x-2">
               <CheckCircle2 className="h-4 w-4 text-green-500" />
-              <span>14-day free trial</span>
+              <span>No payment during setup</span>
             </div>
             <div className="flex items-center space-x-2">
               <CheckCircle2 className="h-4 w-4 text-green-500" />

@@ -4,6 +4,7 @@ import LegalShell from '@/components/LegalShell'
 export const metadata: Metadata = {
   title: 'Security',
   description: 'Security architecture, Parent Agent guardrails, and transport encryption on IntraFlow.',
+  alternates: { canonical: '/security' },
 }
 
 export default function SecurityPage() {

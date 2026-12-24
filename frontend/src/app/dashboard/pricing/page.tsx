@@ -40,12 +40,22 @@ export default function TenantPricingPage() {
   return (
     <PricingUsageView
       title="Usage & Pricing"
-      subtitle="Purely usage-based WhatsApp & AI Workflow charges (no fixed monthly plan)."
+      subtitle="Your monthly allowance, current usage, and metered overage in one place."
       pricingModel={data.pricing_model}
+      currentPlan={data.current_plan}
+      planChanges={data.plan_changes || []}
       summary={data.summary}
       daily={data.daily}
       days={days}
       onDaysChange={setDays}
+      onPlanChanged={async () => {
+        const token = localStorage.getItem('token')
+        const response = await axios.get(`${API}/api/v1/analytics/pricing`, {
+          params: { days },
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        setData(response.data)
+      }}
     />
   )
 }

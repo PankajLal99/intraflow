@@ -13,6 +13,7 @@ from prometheus_client import Counter, Histogram
 logger = logging.getLogger(__name__)
 
 redis_client: aioredis.Redis = None
+redis_client_loop = None
 
 message_queue_counter = Counter(
     'message_queue_total',
@@ -28,22 +29,25 @@ message_processing_time = Histogram(
 
 async def get_redis() -> aioredis.Redis:
     """Get Redis client"""
-    global redis_client
-    if redis_client is None:
+    global redis_client, redis_client_loop
+    loop = asyncio.get_running_loop()
+    if redis_client is None or redis_client_loop is not loop:
         redis_client = await aioredis.from_url(
             settings.REDIS_URL,
             encoding="utf-8",
             decode_responses=True
         )
+        redis_client_loop = loop
     return redis_client
 
 
 async def close_redis():
     """Close Redis connection"""
-    global redis_client
+    global redis_client, redis_client_loop
     if redis_client:
         await redis_client.close()
         redis_client = None
+        redis_client_loop = None
 
 
 async def queue_message(message: Dict[str, Any]) -> bool:
@@ -176,6 +180,7 @@ async def _persist_whatsapp_turn(
     session_state: Dict[str, Any] | None = None,
     reason: str = "",
     flagged: bool = False,
+    test_mode: bool = False,
 ) -> tuple[str, str | None]:
     """Persist contact, conversation, messages, and optional workflow execution."""
     import uuid
@@ -253,6 +258,7 @@ async def _persist_whatsapp_turn(
                 "flagged_at": datetime.utcnow().isoformat() if (flagged or blocked) else None,
                 "flagged_resolved": False,
                 "source": "whatsapp",
+                "test_mode": test_mode,
                 "tags": auto_tags,
                 "pending_node_id": next_node_id,
                 "pending_workflow_id": str(workflow_id) if (next_node_id and workflow_id) else None,
@@ -288,6 +294,9 @@ async def _persist_whatsapp_turn(
             meta["cart_items"] = session_state.get("cart_items", [])
             meta["last_products"] = session_state.get("last_products", [])
             meta["last_query"] = session_state.get("last_query", "")
+        if test_mode:
+            meta["test_mode"] = True
+            meta["source"] = "test"
         conversation.extra_metadata = meta
         flag_modified(conversation, "extra_metadata")
 
@@ -392,6 +401,9 @@ async def execute_inbound_message(
         tenant = await session.get(Tenant, UUID(str(tenant_id)))
         if tenant and tenant.context:
             business = dict(tenant.context)
+        if not message_data.get("test_mode"):
+            from src.billing.usage_limits import require_monthly_message_capacity
+            await require_monthly_message_capacity(session, UUID(str(tenant_id)))
         rows = await WorkflowService().list_active_workflows(session, UUID(str(tenant_id)))
         active_workflows = [
             {
@@ -570,6 +582,7 @@ async def execute_inbound_message(
                     from_name=from_name,
                     reason=f"group_{action_verb}",
                     flagged=False,
+                    test_mode=bool(message_data.get("test_mode")),
                 )
                 return {
                     "status": f"group_{action_verb}ed",
@@ -606,6 +619,7 @@ async def execute_inbound_message(
                     from_name=from_name,
                     reason="autoreply_disabled",
                     flagged=False,
+                    test_mode=bool(message_data.get("test_mode")),
                 )
         logger.info(
             "Inbound auto-reply disabled for tenant %s; recorded message %s without replying.",
@@ -886,6 +900,7 @@ async def execute_inbound_message(
                     or reason.startswith("monitored:")
                     or (active_workflows and not workflow and not is_greeting_turn)
                 ),
+                test_mode=bool(message_data.get("test_mode")),
             )
 
     logger.info(f"Message {message_id} processed (blocked={blocked}, openwa_sent={openwa_sent})")
@@ -1096,8 +1111,14 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
 
     openwa = OpenWAClient()
     if not to:
-        logger.info("OpenWA outbound skipped: no resolved group JID (auto-join disabled) for %s", invite_link)
-        return False
+        try:
+            to = str(await openwa.join_group_by_link(session_id, invite_link)).strip()
+        except Exception as exc:
+            logger.warning("OpenWA group join failed for %s: %s", invite_link, exc)
+            return False
+        if not to:
+            logger.info("OpenWA outbound skipped: group invite did not resolve to a group JID")
+            return False
     if to.endswith("@g.us"):
         joined_groups = await openwa.get_joined_groups(session_id)
         if joined_groups is not None:

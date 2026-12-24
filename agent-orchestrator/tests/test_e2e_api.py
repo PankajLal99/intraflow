@@ -160,6 +160,49 @@ class TestAuthenticationFlow:
             login_json = login_response.json()
             assert "access_token" in login_json
             assert "tenant" in login_json and "id" in login_json["tenant"]
+
+    @pytest.mark.asyncio
+    async def test_plan_downgrade_is_validated_and_recorded(self):
+        async with AsyncClient(app=app, base_url="http://test", follow_redirects=True) as client:
+            signup = await client.post(
+                "/api/v1/auth/signup",
+                json={
+                    "email": _unique_email("plan_change"),
+                    "password": "SecurePassword123!@#",
+                    "tenant_name": "Plan Change Test",
+                    "plan": "professional",
+                },
+            )
+            token = signup.json()["access_token"]
+            headers = {"Authorization": f"Bearer {token}"}
+            created = []
+            for index in range(3):
+                response = await client.post(
+                    "/api/v1/workflows/",
+                    json={
+                        "name": f"Guarded flow {index}",
+                        "description": "Plan validation test",
+                        "definition": {
+                            "nodes": [{"id": "start", "type": "trigger", "data": {"label": "Test message"}}],
+                            "edges": [],
+                            "variables": {},
+                        },
+                    },
+                    headers=headers,
+                )
+                assert response.status_code == status.HTTP_201_CREATED
+                created.append(response.json()["id"])
+
+            blocked = await client.post("/api/v1/auth/plan", json={"plan": "starter"}, headers=headers)
+            assert blocked.status_code == status.HTTP_409_CONFLICT
+            assert "allows 2" in blocked.json()["detail"]
+
+            await client.delete(f"/api/v1/workflows/{created[-1]}", headers=headers)
+            changed = await client.post("/api/v1/auth/plan", json={"plan": "starter"}, headers=headers)
+            assert changed.status_code == status.HTTP_200_OK
+            event = changed.json()["plan_change"]
+            assert event["monthly_delta_inr"] == 0
+            assert event["notification"]["status"] == "not_configured"
     
     @pytest.mark.asyncio
     async def test_invalid_token_rejected(self):

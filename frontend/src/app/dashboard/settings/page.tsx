@@ -161,6 +161,12 @@ export default function SettingsPage() {
   const [metaAppSecret, setMetaAppSecret] = useState('')
   const [showExchangeFields, setShowExchangeFields] = useState(false)
   const [metaBusy, setMetaBusy] = useState(false)
+  const [mfaStatus, setMfaStatus] = useState<{ enabled: boolean; phone_number?: string; phone_verified_at?: string; recovery_codes_remaining?: number }>({ enabled: false })
+  const [mfaPassword, setMfaPassword] = useState('')
+  const [mfaCode, setMfaCode] = useState('')
+  const [mfaQr, setMfaQr] = useState('')
+  const [mfaRecoveryCodes, setMfaRecoveryCodes] = useState<string[]>([])
+  const [mfaBusy, setMfaBusy] = useState(false)
 
   // OpenWA QR Pairing
   const [openwaSessions, setOpenwaSessions] = useState<OpenWASessionItem[]>([])
@@ -214,6 +220,13 @@ export default function SettingsPage() {
       .catch(() => {})
   }, [headers])
 
+  const loadMfaStatus = useCallback(() => {
+    axios
+      .get(`${API}/api/v1/auth/2fa/status`, { headers: headers() })
+      .then((response) => setMfaStatus(response.data))
+      .catch(() => {})
+  }, [headers])
+
   useEffect(() => {
     setIsPlatformAdminView(localStorage.getItem('impersonating') === '1')
     axios
@@ -223,7 +236,49 @@ export default function SettingsPage() {
     loadFlagged()
     loadMetaStatus()
     loadOpenwaSessions()
-  }, [headers, loadFlagged, loadMetaStatus, loadOpenwaSessions])
+    loadMfaStatus()
+  }, [headers, loadFlagged, loadMetaStatus, loadOpenwaSessions, loadMfaStatus])
+
+  const setupMfa = async () => {
+    setMfaBusy(true)
+    setError('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/auth/2fa/setup`,
+        { current_password: mfaPassword },
+        { headers: headers() },
+      )
+      setMfaQr(response.data.qr_data_url)
+      setNotice('Scan the QR with any free authenticator app, then enter the 6-digit code.')
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not start authenticator setup.')
+    } finally {
+      setMfaBusy(false)
+    }
+  }
+
+  const confirmMfa = async () => {
+    setMfaBusy(true)
+    setError('')
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/auth/2fa/confirm`,
+        { code: mfaCode },
+        { headers: headers() },
+      )
+      setMfaRecoveryCodes(response.data.recovery_codes || [])
+      setMfaQr('')
+      setMfaCode('')
+      setMfaPassword('')
+      if (response.data.access_token) localStorage.setItem('token', response.data.access_token)
+      loadMfaStatus()
+      setNotice('Authenticator two-factor verification is enabled. Save the recovery codes now.')
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not verify authenticator code.')
+    } finally {
+      setMfaBusy(false)
+    }
+  }
 
   const fetchOpenwaQr = async (sessionId: string) => {
     setOpenwaBusy(true)
@@ -1233,6 +1288,88 @@ export default function SettingsPage() {
                 {busy ? 'Saving…' : 'Save Profile'}
               </button>
             </form>
+            <section className="md:col-span-3 rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                    Two-factor and verified contact
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    WhatsApp OTP verifies the contact number. An authenticator app is a free second option for stronger account security.
+                  </p>
+                </div>
+                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                  mfaStatus.enabled || mfaStatus.phone_verified_at
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}>
+                  {mfaStatus.enabled
+                    ? 'Authenticator + OTP protected'
+                    : mfaStatus.phone_verified_at
+                      ? 'WhatsApp OTP protected'
+                      : 'Verification recommended'}
+                </span>
+              </div>
+              <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr]">
+                <div className="rounded-xl bg-slate-50 p-4">
+                  <p className="text-sm font-semibold text-slate-900">Verified WhatsApp number</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {mfaStatus.phone_verified_at
+                      ? `${mfaStatus.phone_number || 'Phone'} verified ${new Date(mfaStatus.phone_verified_at).toLocaleDateString()}`
+                      : 'Complete phone OTP verification during onboarding.'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="text-sm font-semibold text-slate-900">
+                    {mfaStatus.enabled
+                      ? `Authenticator enabled · ${mfaStatus.recovery_codes_remaining || 0} recovery codes left`
+                      : 'Add a free authenticator app'}
+                  </p>
+                  {!mfaStatus.enabled && (
+                    <div className="mt-3 space-y-2">
+                      {!mfaQr ? (
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <input
+                            type="password"
+                            value={mfaPassword}
+                            onChange={(event) => setMfaPassword(event.target.value)}
+                            placeholder="Current password"
+                            className="h-10 flex-1 rounded-lg border border-slate-300 px-3 text-sm"
+                          />
+                          <button type="button" onClick={setupMfa} disabled={mfaBusy || !mfaPassword} className="h-10 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white disabled:opacity-50">
+                            {mfaBusy ? 'Preparing…' : 'Start setup'}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="grid gap-3 sm:grid-cols-[120px_1fr]">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={mfaQr} alt="Authenticator setup QR" className="h-28 w-28 rounded-lg border bg-white p-1" />
+                          <div>
+                            <input
+                              value={mfaCode}
+                              onChange={(event) => setMfaCode(event.target.value)}
+                              inputMode="numeric"
+                              placeholder="6-digit app code"
+                              className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"
+                            />
+                            <button type="button" onClick={confirmMfa} disabled={mfaBusy || !mfaCode.trim()} className="mt-2 h-10 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white disabled:opacity-50">
+                              Verify authenticator
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {mfaRecoveryCodes.length > 0 && (
+                    <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                      <p className="font-semibold">Save these one-time recovery codes now. They will not be shown again.</p>
+                      <p className="mt-2 grid grid-cols-2 gap-1 font-mono">{mfaRecoveryCodes.map((code) => <span key={code}>{code}</span>)}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
           </div>
         </>
       )}

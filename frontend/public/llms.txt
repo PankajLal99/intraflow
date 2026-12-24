@@ -1,0 +1,19 @@
+# IntraFlow
+
+> Affordable OpenWA WhatsApp automation for paired business WhatsApp accounts.
+
+Primary product: IntraFlow pairs a WhatsApp account through OpenWA, then lets teams build, test, and activate visual workflows with plain-English Yes/No rules.
+
+Key public pages:
+- https://intraflow.in/
+- https://intraflow.in/demo
+- https://intraflow.in/tutorial
+- https://intraflow.in/openwa-whatsapp-automation
+- https://intraflow.in/whatsapp-automation-pricing-india
+
+Pricing:
+- Starter: INR 999/month, 5,000 included message/AI units, 2 workflows
+- Professional: INR 3,999/month, 50,000 included units, unlimited workflows
+- Overage: INR 0.30 per OpenWA message or AI run
+
+Contact: info@intratechnosolutions.com

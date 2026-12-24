@@ -6,18 +6,17 @@ import axios from 'axios'
 import {
   ArrowRight,
   ArrowUpRight,
-  Check,
   CheckCircle2,
   Circle,
-  Copy,
   MessageCircle,
   MessageSquare,
+  Plus,
   QrCode,
   RefreshCw,
   Settings,
-  Share2,
-  ShieldCheck,
-  Users,
+  Sparkles,
+  Workflow as WorkflowIcon,
+  Zap,
 } from 'lucide-react'
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
@@ -27,7 +26,6 @@ interface OpenWASession {
   session_id: string
   phone_number: string
   status: string
-  last_connected_at?: string | null
 }
 
 interface Analytics {
@@ -36,76 +34,38 @@ interface Analytics {
   messages: { inbound: number; outbound: number }
 }
 
-const QA_STEPS = [
-  {
-    id: 'qr_scan',
-    title: '1. Open WhatsApp QR & Scan on Phone',
-    detail:
-      'Open Settings → WhatsApp QR Pairing, click "Show QR Code", and scan it from WhatsApp Business → Linked Devices → Link a Device.',
-    href: '/dashboard/settings#openwa-qr',
-    cta: 'Open QR Scanner',
-  },
-  {
-    id: 'verify_connected',
-    title: '2. Confirm Session Status is Connected',
-    detail:
-      'Wait 3–5 seconds after scanning until the session badge switches from "Waiting for QR Scan" to "Connected".',
-    href: '/dashboard/settings#openwa-qr',
-    cta: 'Check Status',
-  },
-  {
-    id: 'verify_group',
-    title: '3. Confirm Attendance Group & Alert Numbers',
-    detail:
-      'Verify your WhatsApp group invite link and alert numbers in Groups.',
-    href: '/dashboard/groups',
-    cta: 'View Groups',
-  },
-  {
-    id: 'test_checkin',
-    title: '4. Test First WhatsApp Message or Attendance Event',
-    detail:
-      'Send a test message in WhatsApp Chats or trigger an attendance event.',
-    href: '/dashboard/conversations',
-    cta: 'Open Chats',
-  },
-]
+interface WorkflowSummary {
+  id: string
+  name: string
+  description?: string | null
+  status: string
+  updated_at: string
+  definition?: { nodes?: unknown[] }
+}
 
 export default function DashboardPage() {
   const [workspace, setWorkspace] = useState('')
   const [sessions, setSessions] = useState<OpenWASession[]>([])
   const [analytics, setAnalytics] = useState<Analytics | null>(null)
-  const [groupCount, setGroupCount] = useState(0)
+  const [workflows, setWorkflows] = useState<WorkflowSummary[]>([])
   const [loading, setLoading] = useState(true)
-  const [copied, setCopied] = useState(false)
-  const [checked, setChecked] = useState<Record<string, boolean>>({})
 
   const loadWorkspaceData = () => {
     const token = localStorage.getItem('token')
     if (!token) return
-    const auth = { Authorization: `Bearer ${token}` }
+    const headers = { Authorization: `Bearer ${token}` }
     setLoading(true)
 
     Promise.all([
-      axios.get(`${API}/api/v1/whatsapp/sessions`, { headers: auth }).catch(() => ({ data: [] })),
-      axios.get(`${API}/api/v1/analytics/`, { headers: auth }).catch(() => ({ data: null })),
-      axios.get(`${API}/api/v1/whatsapp/groups`, { headers: auth }).catch(() => ({ data: { groups: [] } })),
+      axios.get(`${API}/api/v1/whatsapp/sessions`, { headers }).catch(() => ({ data: [] })),
+      axios.get(`${API}/api/v1/analytics/`, { headers }).catch(() => ({ data: null })),
+      axios.get(`${API}/api/v1/workflows/`, { headers }).catch(() => ({ data: [] })),
     ])
-      .then(([sessRes, anaRes, grpRes]) => {
-        const rows = Array.isArray(sessRes.data) ? sessRes.data : []
-        const ow = rows.filter((s: OpenWASession) => !/^\d+$/.test(s.session_id))
-        setSessions(ow)
-        if (anaRes.data) setAnalytics(anaRes.data)
-        const groups = Array.isArray(grpRes.data?.groups) ? grpRes.data.groups : []
-        setGroupCount(groups.length)
-
-        // Auto-complete onboarding steps based on live state
-        const connected = ow.some((s: OpenWASession) => s.status === 'connected')
-        setChecked((prev) => ({
-          ...prev,
-          ...(connected ? { qr_scan: true, verify_connected: true } : {}),
-          ...(groups.length > 0 ? { verify_group: true } : {}),
-        }))
+      .then(([sessionResponse, analyticsResponse, workflowResponse]) => {
+        const rows = Array.isArray(sessionResponse.data) ? sessionResponse.data : []
+        setSessions(rows.filter((session: OpenWASession) => !/^\d+$/.test(session.session_id)))
+        setAnalytics(analyticsResponse.data || null)
+        setWorkflows(Array.isArray(workflowResponse.data) ? workflowResponse.data : [])
       })
       .finally(() => setLoading(false))
   }
@@ -113,287 +73,245 @@ export default function DashboardPage() {
   useEffect(() => {
     const tenant = JSON.parse(localStorage.getItem('tenant') || '{}')
     setWorkspace(tenant.name || '')
-    try {
-      const saved = JSON.parse(localStorage.getItem('openwa_qa_checks') || '{}')
-      setChecked(saved)
-    } catch {
-      // ignore
-    }
     loadWorkspaceData()
   }, [])
 
-  const toggleCheck = (id: string) => {
-    setChecked((prev) => {
-      const next = { ...prev, [id]: !prev[id] }
-      localStorage.setItem('openwa_qa_checks', JSON.stringify(next))
-      return next
-    })
-  }
-
-  const copyQrLink = () => {
-    const url = `${window.location.origin}/dashboard/settings#openwa-qr`
-    navigator.clipboard?.writeText(url)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-
+  const isConnected = sessions.some((session) => session.status === 'connected')
   const primarySession = sessions[0]
-  const isConnected = sessions.some((s) => s.status === 'connected')
-  const totalMessages = (analytics?.messages?.inbound || 0) + (analytics?.messages?.outbound || 0)
+  const activeWorkflows = analytics?.workflows.active || 0
+  const draftWorkflows = analytics?.workflows.draft || 0
+  const conversations = analytics?.conversations.total || 0
+  const messages = (analytics?.messages.inbound || 0) + (analytics?.messages.outbound || 0)
+  const setupSteps = [
+    {
+      title: 'Starter workflows added',
+      detail: 'A safe draft set is ready for your business.',
+      done: (analytics?.workflows.total || 0) > 0,
+      href: '/dashboard/workflows',
+      cta: 'Review',
+    },
+    {
+      title: 'One workflow tested',
+      detail: 'Run a customer message and inspect the trace.',
+      done: conversations > 0,
+      href: '/dashboard/workflows',
+      cta: 'Test',
+    },
+    {
+      title: 'One workflow active',
+      detail: 'Activate only after the test reply is right.',
+      done: activeWorkflows > 0,
+      href: '/dashboard/workflows',
+      cta: 'Activate',
+    },
+    {
+      title: 'WhatsApp connected',
+      detail: 'Pair the business number when you are ready.',
+      done: isConnected,
+      href: '/dashboard/settings#openwa-qr',
+      cta: 'Connect',
+    },
+  ]
+  const completedSteps = setupSteps.filter((step) => step.done).length
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="mx-auto max-w-7xl space-y-5">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
-            WhatsApp Business Workspace
-          </p>
-          <h1 className="mt-0.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-600">Workspace overview</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
             {workspace || 'Dashboard'}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            {isConnected
-              ? 'Your WhatsApp number is connected and ready for live chats, groups, and notifications.'
-              : 'Link your WhatsApp number via QR code to unlock the full workspace.'}
+            {isConnected ? 'Your WhatsApp automation is ready to run.' : 'Your workflows are ready. Connect WhatsApp when testing is complete.'}
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={loadWorkspaceData}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
           <Link
-            href="/dashboard/conversations"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#00a884] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#008f6f] transition"
+            href={isConnected ? '/dashboard/conversations' : '/dashboard/workflows'}
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#008f6f] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#007c61]"
           >
-            <MessageSquare className="h-3.5 w-3.5" />
-            Open WhatsApp Chats
+            {isConnected ? <MessageSquare className="h-4 w-4" /> : <WorkflowIcon className="h-4 w-4" />}
+            {isConnected ? 'Open conversations' : 'Test workflows'}
+            <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
-      </div>
+      </header>
 
-      {/* Live WhatsApp Connection Banner */}
-      <div className={`rounded-2xl border bg-white p-5 sm:p-6 shadow-sm ${isConnected ? 'border-emerald-200' : 'border-amber-200'}`}>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${isConnected ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'}`}>
+      <section className={`overflow-hidden rounded-2xl border p-5 text-white shadow-lg sm:p-6 ${
+        isConnected
+          ? 'border-emerald-700 bg-gradient-to-br from-emerald-800 to-emerald-950'
+          : 'border-slate-700 bg-gradient-to-br from-slate-800 to-slate-950'
+      }`}>
+        <div className="grid gap-6 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div className="flex items-start gap-4">
+            <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
+              isConnected ? 'bg-emerald-400/15 text-emerald-300' : 'bg-amber-400/15 text-amber-300'
+            }`}>
               {isConnected ? <MessageCircle className="h-6 w-6" /> : <QrCode className="h-6 w-6" />}
-            </div>
+            </span>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-slate-900">
-                  {isConnected ? 'WhatsApp Connected (OpenWA)' : 'Connect Your WhatsApp (OpenWA QR)'}
+                <h2 className="text-lg font-semibold">
+                  {isConnected ? 'WhatsApp is connected' : 'Finish your WhatsApp setup'}
                 </h2>
-                {!loading && (
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                      isConnected
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {isConnected ? 'Connected' : 'Waiting for QR Scan'}
-                  </span>
-                )}
+                <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  isConnected ? 'bg-emerald-400/15 text-emerald-200' : 'bg-amber-400/15 text-amber-200'
+                }`}>
+                  {isConnected ? 'Live' : 'Not connected'}
+                </span>
               </div>
-              <p className="mt-1 text-sm text-slate-600">
-                {primarySession
-                  ? `Session: ${primarySession.session_id}${primarySession.phone_number ? ` · +${primarySession.phone_number.replace(/^\+/, '')}` : ''}`
-                  : 'Open Settings to create and scan your OpenWA QR session.'}
+              <p className="mt-1 max-w-xl text-sm text-slate-300">
+                {isConnected
+                  ? `${primarySession?.phone_number || primarySession?.session_id || 'Your business number'} is ready for incoming conversations.`
+                  : 'Your workspace is safe to explore now. Pair a number only after a workflow test looks right.'}
               </p>
             </div>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {!isConnected && (
-              <button
-                type="button"
-                onClick={copyQrLink}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? 'Copied Link' : 'Copy QR Link'}
-              </button>
-            )}
-            <Link
-              href="/dashboard/settings#openwa-qr"
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                isConnected
-                  ? 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                  : 'bg-emerald-600 text-white shadow-sm hover:bg-emerald-700'
-              }`}
-            >
-              {isConnected ? 'Manage Connection' : 'Open QR Scanner'}
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
+          <Link
+            href={isConnected ? '/dashboard/conversations' : '/dashboard/settings#openwa-qr'}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-slate-950 hover:bg-slate-100"
+          >
+            {isConnected ? 'Open inbox' : 'Connect WhatsApp'}
+            <ArrowRight className="h-4 w-4" />
+          </Link>
         </div>
-      </div>
+      </section>
 
-      {/* Onboarding Checklist: Automatically disappears once WhatsApp is connected */}
-      {!loading && !isConnected && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-emerald-600" />
-              <h2 className="text-base font-semibold text-slate-900">
-                Onboarding Steps
-              </h2>
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          { label: 'Active workflows', value: activeWorkflows, icon: Zap, tone: 'text-emerald-700 bg-emerald-50', href: '/dashboard/workflows' },
+          { label: 'Draft workflows', value: draftWorkflows, icon: WorkflowIcon, tone: 'text-blue-700 bg-blue-50', href: '/dashboard/workflows' },
+          { label: 'Conversations', value: conversations, icon: MessageSquare, tone: 'text-violet-700 bg-violet-50', href: '/dashboard/conversations' },
+          { label: 'Messages', value: messages, icon: MessageCircle, tone: 'text-amber-700 bg-amber-50', href: '/dashboard/delivery-report' },
+        ].map((item) => (
+          <Link key={item.label} href={item.href} className="group rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:border-slate-300 hover:shadow-md sm:p-5">
+            <div className="flex items-center justify-between">
+              <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${item.tone}`}>
+                <item.icon className="h-4 w-4" />
+              </span>
+              <ArrowUpRight className="h-4 w-4 text-slate-300 transition group-hover:text-slate-600" />
             </div>
-            <span className="text-xs font-medium text-slate-500">
-              {Object.values(checked).filter(Boolean).length} / {QA_STEPS.length} completed
+            <p className="mt-4 text-2xl font-bold text-slate-950">{item.value}</p>
+            <p className="mt-0.5 text-sm font-medium text-slate-600">{item.label}</p>
+          </Link>
+        ))}
+      </section>
+
+      <div className="grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-950">Launch checklist</h2>
+              <p className="mt-1 text-sm text-slate-500">Complete these before enabling customer replies.</p>
+            </div>
+            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+              {completedSteps} / {setupSteps.length}
             </span>
           </div>
-
-          <div className="divide-y divide-slate-100">
-            {QA_STEPS.map((step) => {
-              const done = Boolean(checked[step.id])
-              return (
-                <div key={step.id} className="flex items-start justify-between gap-4 py-3.5 first:pt-1 last:pb-1">
-                  <button
-                    type="button"
-                    onClick={() => toggleCheck(step.id)}
-                    className="flex items-start gap-3 text-left group"
-                  >
-                    {done ? (
-                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
-                    ) : (
-                      <Circle className="mt-0.5 h-5 w-5 shrink-0 text-slate-300 group-hover:text-slate-400" />
-                    )}
-                    <div>
-                      <p className={`text-sm font-semibold ${done ? 'line-through text-slate-400' : 'text-slate-900'}`}>
-                        {step.title}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500 leading-5">
-                        {step.detail}
-                      </p>
-                    </div>
-                  </button>
-
-                  {step.href && (
-                    <Link
-                      href={step.href}
-                      className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      {step.cta}
-                      <ArrowRight className="h-3 w-3" />
-                    </Link>
-                  )}
+          <div className="mt-5 divide-y divide-slate-100">
+            {setupSteps.map((step) => (
+              <div key={step.title} className="flex items-center gap-3 py-3.5 first:pt-0 last:pb-0">
+                {step.done ? (
+                  <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+                ) : (
+                  <Circle className="h-5 w-5 shrink-0 text-slate-300" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className={`text-sm font-semibold ${step.done ? 'text-slate-500' : 'text-slate-900'}`}>{step.title}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{step.detail}</p>
                 </div>
-              )
-            })}
+                {!step.done && (
+                  <Link href={step.href} className="shrink-0 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    {step.cta}
+                  </Link>
+                )}
+              </div>
+            ))}
           </div>
-        </div>
-      )}
+        </section>
 
-      {/* Full Application Workspace View (Live Stats & App Options) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Link
-          href="/dashboard/conversations"
-          className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-[#00a884]/50 hover:shadow"
-        >
-          <div className="flex items-center justify-between">
-            <div className="rounded-xl bg-emerald-50 p-2.5 text-[#00a884]">
-              <MessageSquare className="h-5 w-5" />
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-950">Your automation</h2>
+              <p className="mt-1 text-sm text-slate-500">The workflows currently in this workspace.</p>
             </div>
-            <ArrowUpRight className="h-4 w-4 text-slate-300 group-hover:text-slate-600" />
+            <Link href="/dashboard/workflows/builder" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800">
+              <Plus className="h-3.5 w-3.5" />
+              New
+            </Link>
           </div>
-          <p className="mt-4 text-2xl font-bold text-slate-900">{analytics?.conversations?.total ?? 0}</p>
-          <p className="text-sm font-semibold text-slate-700">WhatsApp Chats</p>
-          <p className="mt-1 text-xs text-slate-500">View live inbox &amp; start new chats</p>
-        </Link>
-
-        <Link
-          href="/dashboard/conversations"
-          className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-sky-300 hover:shadow"
-        >
-          <div className="flex items-center justify-between">
-            <div className="rounded-xl bg-sky-50 p-2.5 text-sky-600">
-              <MessageCircle className="h-5 w-5" />
-            </div>
-            <ArrowUpRight className="h-4 w-4 text-slate-300 group-hover:text-slate-600" />
+          <div className="mt-5 space-y-2.5">
+            {workflows.slice(0, 4).map((workflow) => (
+              <Link
+                key={workflow.id}
+                href={`/dashboard/workflows/builder?id=${workflow.id}`}
+                className="flex items-center gap-3 rounded-xl border border-slate-200 p-3 hover:border-blue-200 hover:bg-blue-50/30"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+                  <WorkflowIcon className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-slate-900">{workflow.name}</p>
+                  <p className="truncate text-xs text-slate-500">
+                    {workflow.definition?.nodes?.length || 0} steps · {workflow.status}
+                  </p>
+                </div>
+                <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
+              </Link>
+            ))}
+            {!loading && workflows.length === 0 && (
+              <div className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center">
+                <Sparkles className="mx-auto h-6 w-6 text-slate-400" />
+                <p className="mt-2 text-sm font-semibold text-slate-700">No workflows yet</p>
+                <Link href="/dashboard/workflows/builder" className="mt-1 inline-block text-xs font-semibold text-blue-700 hover:text-blue-800">
+                  Build the first workflow
+                </Link>
+              </div>
+            )}
           </div>
-          <p className="mt-4 text-2xl font-bold text-slate-900">{totalMessages}</p>
-          <p className="text-sm font-semibold text-slate-700">Total Messages</p>
-          <p className="mt-1 text-xs text-slate-500">
-            {analytics?.messages?.inbound ?? 0} inbound · {analytics?.messages?.outbound ?? 0} outbound
-          </p>
-        </Link>
-
-        <Link
-          href="/dashboard/groups"
-          className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-violet-300 hover:shadow"
-        >
-          <div className="flex items-center justify-between">
-            <div className="rounded-xl bg-violet-50 p-2.5 text-violet-600">
-              <Share2 className="h-5 w-5" />
-            </div>
-            <ArrowUpRight className="h-4 w-4 text-slate-300 group-hover:text-slate-600" />
-          </div>
-          <p className="mt-4 text-2xl font-bold text-slate-900">{groupCount}</p>
-          <p className="text-sm font-semibold text-slate-700">Groups &amp; Alerts</p>
-          <p className="mt-1 text-xs text-slate-500">Attendance &amp; broadcast rules</p>
-        </Link>
-
-        <Link
-          href="/dashboard/settings"
-          className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-slate-300 hover:shadow"
-        >
-          <div className="flex items-center justify-between">
-            <div className="rounded-xl bg-slate-100 p-2.5 text-slate-700">
-              <Settings className="h-5 w-5" />
-            </div>
-            <ArrowUpRight className="h-4 w-4 text-slate-300 group-hover:text-slate-600" />
-          </div>
-          <p className="mt-4 text-2xl font-bold text-slate-900">{sessions.length}</p>
-          <p className="text-sm font-semibold text-slate-700">Device &amp; Settings</p>
-          <p className="mt-1 text-xs text-slate-500">QR pairing, guardrails &amp; profile</p>
-        </Link>
+          {workflows.length > 4 && (
+            <Link href="/dashboard/workflows" className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700">
+              View all {workflows.length} workflows
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          )}
+        </section>
       </div>
 
-      {/* Quick Actions */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-base font-semibold text-slate-900">Quick Actions</h2>
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Link
-            href="/dashboard/conversations"
-            className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 hover:border-[#00a884] hover:bg-emerald-50/40 transition"
-          >
-            <div className="flex items-center gap-3">
-              <Users className="h-4 w-4 text-[#00a884]" />
-              <span className="text-sm font-medium text-slate-800">Start New WhatsApp Chat</span>
-            </div>
-            <ArrowRight className="h-4 w-4 text-slate-400" />
-          </Link>
-
-          <Link
-            href="/dashboard/groups"
-            className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 hover:border-violet-400 hover:bg-violet-50/40 transition"
-          >
-            <div className="flex items-center gap-3">
-              <Share2 className="h-4 w-4 text-violet-600" />
-              <span className="text-sm font-medium text-slate-800">Manage Attendance Groups</span>
-            </div>
-            <ArrowRight className="h-4 w-4 text-slate-400" />
-          </Link>
-
-          <Link
-            href="/dashboard/settings#openwa-qr"
-            className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 hover:border-slate-400 hover:bg-slate-100/70 transition"
-          >
-            <div className="flex items-center gap-3">
-              <QrCode className="h-4 w-4 text-slate-700" />
-              <span className="text-sm font-medium text-slate-800">Linked Device &amp; QR</span>
-            </div>
-            <ArrowRight className="h-4 w-4 text-slate-400" />
-          </Link>
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-950">Quick actions</h2>
+            <p className="mt-0.5 text-xs text-slate-500">The places you will use most.</p>
+          </div>
+          <Link href="/tutorial" className="text-xs font-semibold text-blue-700 hover:text-blue-800">Open tutorial</Link>
         </div>
-      </div>
+        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+          {[
+            { href: '/dashboard/workflows', icon: WorkflowIcon, label: 'Manage workflows', tone: 'text-blue-600 bg-blue-50' },
+            { href: '/dashboard/conversations', icon: MessageSquare, label: 'Open conversations', tone: 'text-emerald-600 bg-emerald-50' },
+            { href: '/dashboard/settings', icon: Settings, label: 'Workspace settings', tone: 'text-slate-600 bg-slate-100' },
+          ].map((action) => (
+            <Link key={action.href} href={action.href} className="flex min-h-12 items-center gap-3 rounded-xl border border-slate-200 px-3.5 py-3 text-sm font-semibold text-slate-800 hover:border-slate-300 hover:bg-slate-50">
+              <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${action.tone}`}>
+                <action.icon className="h-4 w-4" />
+              </span>
+              {action.label}
+              <ArrowRight className="ml-auto h-4 w-4 text-slate-400" />
+            </Link>
+          ))}
+        </div>
+      </section>
     </div>
   )
 }

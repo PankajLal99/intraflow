@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { MessageCircle } from 'lucide-react'
+import { CheckCircle2, MessageCircle, ShieldCheck, Workflow } from 'lucide-react'
 import axios from 'axios'
 import { API, nextWorkspacePath, storeCustomerSession } from '@/lib/workspace'
 
@@ -11,6 +11,8 @@ export default function LoginPage() {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [challenge, setChallenge] = useState<{ token: string; method: string; maskedPhone?: string } | null>(null)
+  const [verificationCode, setVerificationCode] = useState('')
   const [formData, setFormData] = useState({
     email: '',
     password: ''
@@ -27,6 +29,14 @@ export default function LoginPage() {
         formData
       )
 
+      if (response.data.requires_2fa) {
+        setChallenge({
+          token: response.data.challenge_token,
+          method: response.data.method,
+          maskedPhone: response.data.masked_phone,
+        })
+        return
+      }
       storeCustomerSession(response.data)
       router.push(nextWorkspacePath(response.data.tenant))
     } catch (err: any) {
@@ -36,6 +46,26 @@ export default function LoginPage() {
       } else {
         setError(typeof detail === 'string' ? detail : 'Login failed. Please check your credentials.')
       }
+
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const verifyTwoFactor = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!challenge) return
+    setLoading(true)
+    setError('')
+    try {
+      const response = await axios.post(`${API}/api/v1/auth/2fa/verify`, {
+        challenge_token: challenge.token,
+        code: verificationCode,
+      })
+      storeCustomerSession(response.data)
+      router.push(nextWorkspacePath(response.data.tenant))
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Verification failed.')
     } finally {
       setLoading(false)
     }
@@ -56,20 +86,72 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
-      <div className="max-w-md w-full">
+    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 flex items-center justify-center p-4">
+      <div className="grid w-full max-w-5xl overflow-hidden rounded-3xl border border-white/10 bg-white shadow-2xl lg:grid-cols-[1.05fr_0.95fr]">
+        <aside className="hidden bg-gradient-to-br from-slate-950 to-slate-900 p-10 text-white lg:block">
+          <Link href="/" className="inline-flex items-center gap-2">
+            <MessageCircle className="h-8 w-8 text-emerald-400" />
+            <span className="text-2xl font-bold">IntraFlow</span>
+          </Link>
+          <h2 className="mt-12 text-4xl font-bold tracking-tight">Return to your OpenWA workspace.</h2>
+          <p className="mt-4 max-w-md text-slate-300">Continue testing workflows, monitoring conversations, and managing the paired WhatsApp session.</p>
+          <div className="mt-8 space-y-4 text-sm text-slate-200">
+            {[
+              [Workflow, 'Visual Yes/No workflow builder'],
+              [ShieldCheck, 'Business guardrails before replies'],
+              [CheckCircle2, 'Live session, traces, and delivery records'],
+            ].map(([Icon, text]) => {
+              const RowIcon = Icon as typeof Workflow
+              return <div key={text as string} className="flex items-center gap-3"><span className="rounded-lg bg-white/10 p-2"><RowIcon className="h-4 w-4 text-emerald-300" /></span>{text as string}</div>
+            })}
+          </div>
+          <Link href="/demo" className="mt-10 inline-flex rounded-lg border border-white/25 px-4 py-2.5 text-sm font-semibold hover:bg-white/10">
+            Preview the OpenWA flow
+          </Link>
+        </aside>
+        <div className="p-6 sm:p-10">
         {/* Logo */}
         <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center">
+          <Link href="/" className="inline-flex items-center lg:hidden">
             <MessageCircle className="h-12 w-12 text-blue-600" />
             <span className="ml-2 text-3xl font-bold text-gray-900">IntraFlow</span>
           </Link>
-          <p className="mt-2 text-gray-600">Welcome back</p>
+          <h1 className="mt-2 text-xl font-bold text-gray-900">Sign in to IntraFlow</h1>
+          <p className="mt-1 text-sm text-gray-600">Continue to your paired OpenWA workspace.</p>
         </div>
 
         {/* Login Form */}
-        <div className="bg-white rounded-2xl shadow-xl p-8">
-          <form onSubmit={handleSubmit} className="space-y-6">
+        <div className="bg-white lg:px-2">
+          {challenge ? (
+            <form onSubmit={verifyTwoFactor} className="space-y-5">
+              {error && <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg">{error}</div>}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                <p className="font-semibold text-emerald-950">Verify this sign-in</p>
+                <p className="mt-1 text-sm text-emerald-800">
+                  {challenge.method === 'whatsapp_otp'
+                    ? `A 6-digit WhatsApp OTP was sent to ${challenge.maskedPhone}.`
+                    : 'Enter the 6-digit code from your authenticator app or a recovery code.'}
+                </p>
+              </div>
+              <label className="block text-sm font-medium text-gray-700">
+                Verification code
+                <input
+                  value={verificationCode}
+                  onChange={(event) => setVerificationCode(event.target.value)}
+                  inputMode={challenge.method === 'whatsapp_otp' ? 'numeric' : 'text'}
+                  autoComplete="one-time-code"
+                  className="mt-2 w-full rounded-lg border border-gray-300 px-4 py-3 text-lg tracking-[0.35em] focus:ring-2 focus:ring-emerald-500"
+                  placeholder={challenge.method === 'whatsapp_otp' ? '000000' : 'Authenticator code'}
+                />
+              </label>
+              <button type="submit" disabled={loading || !verificationCode.trim()} className="w-full rounded-lg bg-emerald-600 py-3 font-semibold text-white disabled:opacity-50">
+                {loading ? 'Verifying…' : 'Verify and sign in'}
+              </button>
+              <button type="button" onClick={() => { setChallenge(null); setVerificationCode(''); setError('') }} className="w-full text-sm font-medium text-slate-600">
+                Use a different account
+              </button>
+            </form>
+          ) : <form onSubmit={handleSubmit} className="space-y-6">
             {error && (
               <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg">
                 {error}
@@ -104,14 +186,10 @@ export default function LoginPage() {
               />
             </div>
 
-            <div className="flex items-center justify-between">
-              <label className="flex items-center">
-                <input type="checkbox" className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
-                <span className="ml-2 text-sm text-gray-600">Remember me</span>
-              </label>
-              <a href="#" className="text-sm text-blue-600 hover:text-blue-700">
-                Forgot password?
-              </a>
+            <div className="flex justify-end">
+              <Link href="/demo" className="text-sm text-blue-600 hover:text-blue-700">
+                Explore the guided demo
+              </Link>
             </div>
 
             <button
@@ -132,7 +210,7 @@ export default function LoginPage() {
                 Dev Quick Login (Bypass)
               </button>
             )}
-          </form>
+          </form>}
 
           <div className="mt-6 text-center text-sm text-gray-600 space-y-2">
             <div>
@@ -146,6 +224,7 @@ export default function LoginPage() {
               <Link href="/admin/login" className="text-gray-700 hover:text-gray-900 font-medium underline">
                 Sign in to Admin Console
               </Link>
+            </div>
             </div>
           </div>
         </div>

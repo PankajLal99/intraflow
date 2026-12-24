@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from src.auth.jwt import get_current_user
+from src.billing.plans import plan_value, resolve_plan
+from src.billing.usage_limits import message_limits_for_tenant
 from src.config.settings import settings
 from src.database.connection import get_db
 from src.database.models import (
@@ -19,6 +21,7 @@ from src.database.models import (
     Conversation,
     FeatureRequest,
     Message,
+    Tenant,
     User,
     WhatsAppSession,
     Workflow,
@@ -402,10 +405,10 @@ async def resolve_flagged_conversation(
     }
 
 
-OPENWA_MSG_INR = 0.30  # Bundled client rate (Gateway + Cloud Server + Media rendering; 2 groups = 60 paisa)
+OPENWA_MSG_INR = 0.00  # Free launch period
 INTERNAL_GATEWAY_MSG_INR = 0.05
 INTERNAL_SERVER_MSG_INR = 0.05
-AI_RUN_INR = 0.30
+AI_RUN_INR = 0.00
 META_UTILITY_INR = 0.1150
 META_MARKETING_INR = 0.8631
 USD_INR_RATE = 85.0
@@ -418,7 +421,7 @@ def _to_usd(inr: float) -> float:
 def get_pricing_model() -> dict:
     return {
         "provider": "IntraFlow WhatsApp + AI",
-        "billing_basis": "Purely usage-based (WhatsApp messages + AI workflow runs; no fixed monthly plan)",
+        "billing_basis": "Free launch period with transparent allowances",
         "openwa_per_msg_inr": OPENWA_MSG_INR,
         "openwa_per_msg_usd": _to_usd(OPENWA_MSG_INR),
         "ai_run_inr": AI_RUN_INR,
@@ -429,6 +432,26 @@ def get_pricing_model() -> dict:
         "meta_marketing_usd": _to_usd(META_MARKETING_INR),
         "usd_inr_rate": USD_INR_RATE,
         "meta_pricing_url": "https://developers.facebook.com/docs/whatsapp/pricing",
+        "plans": [
+            {
+                "id": "starter",
+                "label": "Starter",
+                "monthly_inr": 0,
+                "included_messages": 50,
+                "additional_messages": 100,
+                "hard_message_limit": 150,
+                "max_workflows": 2,
+            },
+            {
+                "id": "professional",
+                "label": "Professional",
+                "monthly_inr": 0,
+                "included_messages": 50,
+                "additional_messages": 100,
+                "hard_message_limit": 150,
+                "max_workflows": None,
+            },
+        ],
         "openwa_capabilities": [
             "Runs directly on your paired WhatsApp number (text, images, PDFs/documents, polls, group messages) with zero Meta Cloud API per-message fees.",
             "Uses flexible local variable templates and full 2-way AI workflows — no Meta template approval delays and no 24-hour session lock.",
@@ -456,6 +479,8 @@ async def build_tenant_pricing_report(
                 User.name,
                 User.whatsapp_id,
                 Conversation.id,
+                Conversation.session_id,
+                Conversation.extra_metadata,
             )
             .join(Conversation, Conversation.id == Message.conversation_id)
             .join(User, User.id == Conversation.user_id)
@@ -466,13 +491,27 @@ async def build_tenant_pricing_report(
 
     exec_rows = (
         await db.execute(
-            select(WorkflowExecution.started_at)
+            select(
+                WorkflowExecution.started_at,
+                WorkflowExecution.context,
+                Conversation.session_id,
+                Conversation.extra_metadata,
+            )
+            .outerjoin(Conversation, Conversation.id == WorkflowExecution.conversation_id)
             .where(WorkflowExecution.tenant_id == tenant_id, WorkflowExecution.started_at >= since_day)
         )
     ).all()
 
     ai_by_day: dict[str, int] = {}
-    for (started_at,) in exec_rows:
+    for started_at, execution_context, session_id, metadata in exec_rows:
+        meta = metadata if isinstance(metadata, dict) else {}
+        context = execution_context if isinstance(execution_context, dict) else {}
+        if (
+            session_id in {"workflow-test", "simulator"}
+            or meta.get("test_mode")
+            or context.get("from") in {"workflow-test", "simulator", "test"}
+        ):
+            continue
         if started_at:
             d = started_at.date().isoformat()
             ai_by_day[d] = ai_by_day.get(d, 0) + 1
@@ -480,8 +519,11 @@ async def build_tenant_pricing_report(
     days_map: dict[str, dict] = {}
     all_targets: set[str] = set()
 
-    for created_at, direction, meta, contact_name, wa_id, conv_id in msg_rows:
+    for created_at, direction, meta, contact_name, wa_id, conv_id, session_id, conversation_meta in msg_rows:
         if not created_at:
+            continue
+        test_meta = conversation_meta if isinstance(conversation_meta, dict) else {}
+        if session_id in {"workflow-test", "simulator"} or test_meta.get("test_mode"):
             continue
         day_str = created_at.date().isoformat()
         target = (contact_name or wa_id or "WhatsApp Target").strip()
@@ -598,6 +640,26 @@ async def build_tenant_pricing_report(
     sum_total_inr = round(sum_openwa_inr + sum_ai_inr, 2)
     sum_meta_inr = round(tot_out * META_MARKETING_INR, 2)
     sum_savings_inr = round(max(0.0, sum_meta_inr - sum_openwa_inr), 2)
+    tenant = await db.get(Tenant, tenant_id)
+    plan_id = plan_value(tenant.plan) if tenant else "starter"
+    if plan_id == "business":
+        plan_id = "professional"
+    try:
+        plan = resolve_plan(plan_id)
+    except ValueError:
+        plan = resolve_plan("starter")
+    limits = message_limits_for_tenant(tenant) if tenant else {
+        "included_messages_per_month": plan["included_messages_per_month"],
+        "additional_messages_per_month": plan["additional_messages_per_month"],
+        "max_messages_per_month": plan["max_messages_per_month"],
+    }
+    included_messages = limits["included_messages_per_month"]
+    hard_limit = limits["max_messages_per_month"]
+    billable_units = tot_out
+    overage_units = max(0, billable_units - included_messages) if included_messages is not None else 0
+    overage_inr = round(overage_units * OPENWA_MSG_INR, 2)
+    monthly_inr = plan["monthly_inr"]
+    estimated_invoice_inr = round(monthly_inr + overage_inr, 2) if monthly_inr is not None else None
 
     return {
         "days": safe_days,
@@ -617,6 +679,20 @@ async def build_tenant_pricing_report(
             "meta_equivalent_usd": _to_usd(sum_meta_inr),
             "savings_inr": sum_savings_inr,
             "savings_usd": _to_usd(sum_savings_inr),
+            "monthly_inr": monthly_inr,
+            "monthly_usd": _to_usd(monthly_inr) if monthly_inr is not None else None,
+            "included_messages": included_messages,
+            "additional_messages": limits["additional_messages_per_month"],
+            "hard_message_limit": hard_limit,
+            "billable_units": billable_units,
+            "overage_units": overage_units,
+            "overage_inr": overage_inr,
+            "overage_usd": _to_usd(overage_inr),
+            "estimated_invoice_inr": estimated_invoice_inr,
+            "estimated_invoice_usd": _to_usd(estimated_invoice_inr) if estimated_invoice_inr is not None else None,
+            "allowance_remaining": max(0, included_messages - billable_units) if included_messages is not None else None,
+            "monthly_messages_remaining": max(0, hard_limit - billable_units) if hard_limit is not None else None,
+            "message_limit_reached": hard_limit is not None and billable_units >= hard_limit,
         },
         "daily": daily,
     }
@@ -631,8 +707,23 @@ async def workspace_pricing_usage(
     """Usage-based OpenWA + AI Workflow pricing breakdown for the current tenant (INR & USD)."""
     tenant_id = UUID(current_user["tenant_id"])
     report = await build_tenant_pricing_report(db, tenant_id, days=days)
+    tenant = await db.get(Tenant, tenant_id)
+    plan_name = plan_value(tenant.plan) if tenant else "starter"
+    if plan_name == "business":
+        plan_name = "professional"
+    limits = message_limits_for_tenant(tenant) if tenant else {
+        "included_messages_per_month": 50,
+        "additional_messages_per_month": 100,
+        "max_messages_per_month": 150,
+    }
     return {
         "pricing_model": get_pricing_model(),
+        "current_plan": tenant.plan.value if tenant and tenant.plan else "free",
+        "included_messages": limits["included_messages_per_month"],
+        "additional_messages": limits["additional_messages_per_month"],
+        "hard_message_limit": limits["max_messages_per_month"],
+        "max_workflows": tenant.max_workflows if tenant else 0,
+        "plan_changes": list((tenant.context or {}).get("plan_changes") or [])[-10:] if tenant else [],
         **report,
     }
 

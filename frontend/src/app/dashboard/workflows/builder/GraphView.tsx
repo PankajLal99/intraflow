@@ -11,6 +11,8 @@ export interface GraphNode {
     message?: string
     condition?: string
     condition_mode?: string
+    yes_label?: string
+    no_label?: string
     action?: string
     agent_type?: string
     template_name?: string
@@ -23,6 +25,7 @@ export interface GraphNode {
 export interface GraphEdge {
   source: string
   target: string
+  branch?: 'yes' | 'no'
 }
 
 const NODE_W = 228
@@ -42,10 +45,19 @@ const styles: Record<string, { ring: string; chip: string; Icon: typeof Zap }> =
   mcp_tool: { ring: 'border-sky-300', chip: 'bg-sky-100 text-sky-700', Icon: Wrench },
 }
 
-export function visibleEdges(nodes: GraphNode[], edges: GraphEdge[]) {
+export function visibleEdges(nodes: GraphNode[], edges: GraphEdge[]): GraphEdge[] {
   const ids = new Set(nodes.map((node) => node.id))
   const kept = edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target))
-  if (kept.length > 0 || nodes.length < 2) return kept
+  const conditionIds = new Set(nodes.filter((node) => node.type === 'condition').map((node) => node.id))
+  const conditionIndexes = new Map<string, number>()
+  const normalized: GraphEdge[] = kept.map((edge) => {
+    if (!conditionIds.has(edge.source)) return edge
+    if (edge.branch === 'yes' || edge.branch === 'no') return edge
+    const index = conditionIndexes.get(edge.source) || 0
+    conditionIndexes.set(edge.source, index + 1)
+    return { ...edge, branch: (index === 0 ? 'yes' : 'no') as 'yes' | 'no' }
+  })
+  if (normalized.length > 0 || nodes.length < 2) return normalized
   return nodes.slice(1).map((node, index) => ({
     source: nodes[index].id,
     target: node.id,
@@ -227,7 +239,16 @@ export default function GraphView({
             outgoingCounts.set(edge.source, branchIdx + 1)
             const sourceNode = nodeById.get(edge.source)
             const isCondition = sourceNode?.type === 'condition'
-            const branchLabel = isCondition ? (branchIdx === 0 ? 'Yes' : branchIdx === 1 ? 'No' : `#${branchIdx + 1}`) : ''
+            const branchKind = edge.branch === 'no' || edge.branch === 'yes'
+              ? edge.branch
+              : branchIdx === 0 ? 'yes' : 'no'
+            const branchMeaning = branchKind === 'yes'
+              ? sourceNode?.data.yes_label
+              : sourceNode?.data.no_label
+            const branchLabel = isCondition
+              ? `${branchKind === 'yes' ? 'Yes' : 'No'}${branchMeaning ? ` · ${branchMeaning}` : ''}`
+              : ''
+            const branchWidth = Math.max(36, Math.min(160, branchLabel.length * 5.8 + 18))
 
             const sStep = traceIndex.get(edge.source)
             const tStep = traceIndex.get(edge.target)
@@ -259,13 +280,13 @@ export default function GraphView({
                 {branchLabel && (
                   <g>
                     <rect
-                      x={lx - 18}
+                      x={lx - branchWidth / 2}
                       y={ly - 10}
-                      width="36"
+                      width={branchWidth}
                       height="18"
                       rx="9"
-                      fill={branchIdx === 0 ? '#dcfce7' : '#fee2e2'}
-                      stroke={branchIdx === 0 ? '#86efac' : '#fca5a5'}
+                      fill={branchKind === 'yes' ? '#dcfce7' : '#fee2e2'}
+                      stroke={branchKind === 'yes' ? '#86efac' : '#fca5a5'}
                     />
                     <text
                       x={lx}
@@ -273,7 +294,7 @@ export default function GraphView({
                       textAnchor="middle"
                       fontSize="10"
                       fontWeight="600"
-                      fill={branchIdx === 0 ? '#166534' : '#991b1b'}
+                      fill={branchKind === 'yes' ? '#166534' : '#991b1b'}
                     >
                       {branchLabel}
                     </text>

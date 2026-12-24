@@ -8,7 +8,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth.jwt import get_current_user
+from src.auth.jwt import get_current_user, require_tenant_roles
 from src.auth.password import hash_password
 from src.database.connection import get_db
 from src.database.models import TenantUser, UserRole, UserStatus
@@ -38,7 +38,7 @@ def _row(member: TenantUser, current_id: str) -> dict:
 
 @router.get("/")
 async def list_team(
-    current_user: Dict = Depends(get_current_user),
+    current_user: Dict = Depends(require_tenant_roles("owner", "admin")),
     db: AsyncSession = Depends(get_db),
 ):
     tenant_id = UUID(current_user["tenant_id"])
@@ -51,14 +51,16 @@ async def list_team(
 @router.post("/", status_code=status.HTTP_201_CREATED)
 async def add_teammate(
     request: TeamInvite,
-    current_user: Dict = Depends(get_current_user),
+    current_user: Dict = Depends(require_tenant_roles("owner", "admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    if len(request.password) < 8:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Use a password of at least 8 characters.")
+    if len(request.password) < 12:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Use a password of at least 12 characters.")
     role_name = request.role.lower()
     if role_name not in {"admin", "member"}:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Role must be admin or member.")
+    if role_name == "admin" and current_user.get("role") != "owner":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the workspace owner can create admins.")
     tenant_id = UUID(current_user["tenant_id"])
     email = request.email.lower()
     existing = await db.execute(

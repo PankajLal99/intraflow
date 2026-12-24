@@ -38,3 +38,46 @@ def test_sample_workflows_run():
     feedback = get_use_case("feedback")["workflows"][0]["definition"]
     low = run_workflow(feedback, "I give it a 2")
     assert "missed the mark" in low["reply"]
+    low_in_words = run_workflow(feedback, "I would give it a two")
+    assert "missed the mark" in low_in_words["reply"]
+    high = run_workflow(feedback, "I give it a 5")
+    assert "high score" in high["reply"]
+    unmatched = run_workflow(feedback, "I like it")
+    assert unmatched["reply"] == ""
+    assert unmatched["trace"][-1]["output"] == "unmatched"
+
+    reordered = {
+        **feedback,
+        "edges": [feedback["edges"][2], feedback["edges"][0], feedback["edges"][1]],
+    }
+    high_after_reorder = run_workflow(reordered, "I give it a 5")
+    assert "high score" in high_after_reorder["reply"]
+
+
+def test_plain_english_negated_no_rule():
+    definition = {
+        "nodes": [
+            {"id": "start", "type": "trigger", "data": {"label": "Support request"}},
+            {
+                "id": "check",
+                "type": "condition",
+                "data": {
+                    "label": "Order request?",
+                    "condition_mode": "ai_prompt",
+                    "yes_condition": "The customer is asking about an order or delivery",
+                    "no_condition": "The customer is not asking about an order or delivery",
+                },
+            },
+            {"id": "yes", "type": "message", "data": {"label": "Order route", "message": "order"}},
+            {"id": "no", "type": "message", "data": {"label": "Other route", "message": "other"}},
+        ],
+        "edges": [
+            {"source": "start", "target": "check"},
+            {"source": "check", "target": "yes", "branch": "yes"},
+            {"source": "check", "target": "no", "branch": "no"},
+        ],
+    }
+    order = run_workflow(definition, "Where is my order?")
+    assert order["trace"][-2]["output"] == "yes"
+    refund = run_workflow(definition, "I need a refund")
+    assert refund["trace"][-2]["output"] == "no"

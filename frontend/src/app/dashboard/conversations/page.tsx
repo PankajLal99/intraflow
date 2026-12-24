@@ -537,22 +537,18 @@ export default function ConversationsPage() {
     setNotice('')
     try {
       const previewText = renderTemplateBody(selectedTpl, tplParams)
+      const body = new FormData()
+      body.append('content', previewText)
       const res = await axios.post(
-        `${API}/api/v1/whatsapp/templates/send`,
-        {
-          conversation_id: selectedId,
-          template_name: selectedTpl.name,
-          language_code: selectedTpl.language || 'en_US',
-          body_params: tplParams,
-          preview_text: previewText,
-        },
-        { headers: headers() }
+        `${API}/api/v1/conversations/${selectedId}/messages`,
+        body,
+        { headers: headers() },
       )
       if (res.data.message) {
         setMessages((current) => [...current, res.data.message])
       }
       if (res.data.delivery_error) {
-        setNotice(`Template saved in inbox, but Meta delivery failed: ${res.data.delivery_error}`)
+        setNotice(`Message saved in inbox, but OpenWA delivery failed: ${res.data.delivery_error}`)
       }
       setShowTemplates(false)
       await loadList(selectedId)
@@ -1062,7 +1058,7 @@ export default function ConversationsPage() {
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-slate-800 flex items-center gap-1">
                           <Sparkles className="h-3.5 w-3.5 text-[#00a884]" />
-                          Meta Template
+                          Saved OpenWA Message
                         </span>
                         <div className="flex items-center gap-1.5">
                           <select
@@ -1108,7 +1104,7 @@ export default function ConversationsPage() {
                         disabled={tplSending || !selectedTpl}
                         className="w-full h-9 rounded-lg bg-[#00a884] text-white text-xs font-semibold hover:bg-[#008f70] disabled:opacity-50"
                       >
-                        {tplSending ? 'Sending template…' : 'Send Template to WhatsApp'}
+                        {tplSending ? 'Sending via OpenWA…' : 'Send via OpenWA'}
                       </button>
                     </div>
                     <div className="rounded-lg border border-emerald-200 bg-[#efeae2] p-3">
@@ -1166,7 +1162,7 @@ export default function ConversationsPage() {
                   <button
                     type="button"
                     onClick={() => { setShowAiPopover(false); toggleTemplates() }}
-                    title="Meta Templates & Preview"
+                    title="Saved OpenWA Messages"
                     className={`h-9 w-9 inline-flex items-center justify-center rounded-full shrink-0 transition ${
                       showTemplates ? 'bg-[#d9fdd3] text-[#008069]' : 'text-[#54656f] hover:bg-slate-200/80'
                     }`}

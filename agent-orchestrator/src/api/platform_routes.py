@@ -4,15 +4,20 @@ from datetime import datetime, timedelta
 from typing import Dict
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from src.agents.catalog import public_agents
-from src.auth.jwt import create_access_token, get_platform_admin
+from src.auth.jwt import create_access_token, get_platform_admin, get_platform_admin_enrollment, verify_token
 from src.auth.password import verify_password
 from src.billing.plans import apply_plan, plan_label, plan_value
+from src.billing.usage_limits import message_limits_for_tenant
+from src.billing.plan_changes import change_tenant_plan
+from src.services.mfa import confirm_replay_protection, create_challenge, create_enrollment, create_recovery_codes, decrypt_secret, encrypt_secret, validate_challenge, verify_mfa
+from src.services.auth_rate_limit import enforce_auth_rate_limit
 from src.config.settings import settings
 from src.database.connection import get_db
 from src.database.models import (
@@ -37,6 +42,19 @@ class PlatformLogin(BaseModel):
     password: str
 
 
+class PlatformTwoFactorCode(BaseModel):
+    challenge_token: str
+    code: str
+
+
+class PlatformMfaSetup(BaseModel):
+    current_password: str
+
+
+class PlatformMfaConfirm(BaseModel):
+    code: str
+
+
 class PlanChange(BaseModel):
     plan: str
 
@@ -45,11 +63,21 @@ class StatusChange(BaseModel):
     status: str
 
 
+class TrustedChange(BaseModel):
+    verified: bool
+
+
+class MessageLimitsChange(BaseModel):
+    included_messages_per_month: int
+    additional_messages_per_month: int
+
+
 def _enum_value(value) -> str:
     return value.value if hasattr(value, "value") else str(value)
 
 
 def _client_row(tenant: Tenant, team: int, workflows: int, conversations: int, messages: int) -> dict:
+    limits = message_limits_for_tenant(tenant)
     return {
         "id": str(tenant.id),
         "name": tenant.name,
@@ -59,7 +87,9 @@ def _client_row(tenant: Tenant, team: int, workflows: int, conversations: int, m
         "plan_label": plan_label(tenant.plan),
         "status": _enum_value(tenant.status),
         "max_workflows": tenant.max_workflows,
-        "max_messages_per_month": tenant.max_messages_per_month,
+        "included_messages_per_month": limits["included_messages_per_month"],
+        "additional_messages_per_month": limits["additional_messages_per_month"],
+        "max_messages_per_month": limits["max_messages_per_month"],
         "use_case": (tenant.context or {}).get("use_case") or None,
         "use_case_name": (tenant.context or {}).get("use_case_name") or None,
         "team_size": team,
@@ -67,6 +97,8 @@ def _client_row(tenant: Tenant, team: int, workflows: int, conversations: int, m
         "conversations": conversations,
         "messages": messages,
         "created_at": tenant.created_at.isoformat() if tenant.created_at else None,
+        "plan_changes": list((tenant.context or {}).get("plan_changes") or [])[-10:],
+        "admin_verified_bypass": bool((tenant.context or {}).get("admin_verified_bypass")),
     }
 
 
@@ -85,26 +117,41 @@ async def _load_client(db: AsyncSession, tenant_id: UUID) -> Tenant:
 
 
 @router.post("/login")
-async def platform_login(request: PlatformLogin, db: AsyncSession = Depends(get_db)):
+async def platform_login(request: PlatformLogin, http_request: Request, db: AsyncSession = Depends(get_db)):
+    await enforce_auth_rate_limit(http_request, request.email, "platform_login", 8, 600)
     result = await db.execute(
         select(PlatformAdmin).where(PlatformAdmin.email == request.email.lower())
     )
     admin = result.scalar_one_or_none()
-    if not admin or (
-        settings.ENVIRONMENT != "development"
-        and not verify_password(request.password, admin.password_hash)
-    ):
+    if not admin or not verify_password(request.password, admin.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
         )
     admin.last_login_at = datetime.utcnow()
+    if admin.mfa_enabled:
+        challenge = create_challenge(
+            admin,
+            "platform",
+            {
+                "admin_id": str(admin.id),
+                "email": admin.email,
+                "method": "totp",
+            },
+        )
+        await db.commit()
+        return {
+            "requires_2fa": True,
+            "challenge_token": challenge,
+            "method": "totp",
+        }
     await db.commit()
     token = create_access_token(
         {
             "admin_id": str(admin.id),
             "email": admin.email,
             "scope": "platform",
+            "token_version": int(admin.token_version or 0),
         },
         expires_delta=timedelta(hours=settings.JWT_EXPIRATION_HOURS),
     )
@@ -119,10 +166,99 @@ async def platform_login(request: PlatformLogin, db: AsyncSession = Depends(get_
     }
 
 
+@router.post("/2fa/verify")
+async def platform_verify_two_factor(request: PlatformTwoFactorCode, http_request: Request, db: AsyncSession = Depends(get_db)):
+    payload = verify_token(request.challenge_token)
+    admin = await db.get(PlatformAdmin, UUID(str(payload.get("admin_id"))))
+    if admin is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid verification challenge.")
+    validate_challenge(request.challenge_token, admin, "platform")
+    await enforce_auth_rate_limit(http_request, admin.email, "platform_mfa", 8, 300)
+    method = verify_mfa(admin, request.code)
+    confirm_replay_protection(admin)
+    admin.last_login_at = datetime.utcnow()
+    await db.commit()
+    token = create_access_token(
+        {
+            "admin_id": str(admin.id),
+            "email": admin.email,
+            "scope": "platform",
+            "token_version": int(admin.token_version or 0),
+            "amr": ["pwd", method],
+        },
+        expires_delta=timedelta(hours=settings.JWT_EXPIRATION_HOURS),
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "admin": {"id": str(admin.id), "email": admin.email, "full_name": admin.full_name},
+    }
+
+
+@router.get("/2fa/status")
+async def platform_two_factor_status(
+    current_admin: Dict = Depends(get_platform_admin_enrollment),
+    db: AsyncSession = Depends(get_db),
+):
+    admin = await db.get(PlatformAdmin, UUID(current_admin["admin_id"]))
+    return {
+        "enabled": bool(admin and admin.mfa_enabled),
+        "verified_at": admin.mfa_verified_at.isoformat() if admin and admin.mfa_verified_at else None,
+        "recovery_codes_remaining": len(admin.mfa_recovery_hashes or []) if admin else 0,
+    }
+
+
+@router.post("/2fa/setup")
+async def platform_setup_two_factor(
+    request: PlatformMfaSetup,
+    current_admin: Dict = Depends(get_platform_admin_enrollment),
+    db: AsyncSession = Depends(get_db),
+):
+    admin = await db.get(PlatformAdmin, UUID(current_admin["admin_id"]))
+    if admin is None or not verify_password(request.current_password, admin.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
+    secret, uri, qr = create_enrollment(admin.email)
+    admin.mfa_secret_encrypted = encrypt_secret(secret)
+    admin.mfa_enabled = False
+    await db.commit()
+    return {"otpauth_uri": uri, "qr_data_url": qr}
+
+
+@router.post("/2fa/confirm")
+async def platform_confirm_two_factor(
+    request: PlatformMfaConfirm,
+    current_admin: Dict = Depends(get_platform_admin_enrollment),
+    db: AsyncSession = Depends(get_db),
+):
+    import pyotp
+    admin = await db.get(PlatformAdmin, UUID(current_admin["admin_id"]))
+    if admin is None or not admin.mfa_secret_encrypted:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Start two-factor setup first.")
+    if not pyotp.TOTP(decrypt_secret(admin.mfa_secret_encrypted)).verify(request.code.strip(), valid_window=1):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid verification code.")
+    codes, hashes = create_recovery_codes()
+    admin.mfa_enabled = True
+    admin.mfa_verified_at = datetime.utcnow()
+    admin.mfa_recovery_hashes = hashes
+    admin.token_version = int(admin.token_version or 0) + 1
+    await db.commit()
+    token = create_access_token(
+        {
+            "admin_id": str(admin.id),
+            "email": admin.email,
+            "scope": "platform",
+            "token_version": int(admin.token_version or 0),
+            "amr": ["pwd", "totp"],
+        },
+        expires_delta=timedelta(hours=settings.JWT_EXPIRATION_HOURS),
+    )
+    return {"enabled": True, "recovery_codes": codes, "access_token": token}
+
+
 @router.post("/dev-login")
 async def platform_dev_login(db: AsyncSession = Depends(get_db)):
     """One-click development bypass login for the platform admin console."""
-    if settings.ENVIRONMENT != "development":
+    if settings.ENVIRONMENT != "development" or not settings.ALLOW_DEV_AUTH:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev login is disabled.")
     result = await db.execute(select(PlatformAdmin).order_by(PlatformAdmin.created_at.asc()))
     admin = result.scalars().first()
@@ -135,6 +271,7 @@ async def platform_dev_login(db: AsyncSession = Depends(get_db)):
             "admin_id": str(admin.id),
             "email": admin.email,
             "scope": "platform",
+            "token_version": int(admin.token_version or 0),
         },
         expires_delta=timedelta(hours=settings.JWT_EXPIRATION_HOURS),
     )
@@ -329,16 +466,13 @@ async def change_client_plan(
     db: AsyncSession = Depends(get_db),
 ):
     tenant = await _load_client(db, tenant_id)
-    try:
-        apply_plan(tenant, request.plan)
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Choose Starter, Professional, or Enterprise.",
-        )
-    await db.commit()
-    await db.refresh(tenant)
-    return {"id": str(tenant.id), "plan": plan_value(tenant.plan), "plan_label": plan_label(tenant.plan)}
+    event = await change_tenant_plan(db, tenant, request.plan, actor="platform-admin")
+    return {
+        "id": str(tenant.id),
+        "plan": plan_value(tenant.plan),
+        "plan_label": plan_label(tenant.plan),
+        "plan_change": event,
+    }
 
 
 @router.post("/clients/{tenant_id}/status")
@@ -358,6 +492,52 @@ async def change_client_status(
         )
     await db.commit()
     return {"id": str(tenant.id), "status": _enum_value(tenant.status)}
+
+
+@router.post("/clients/{tenant_id}/trusted")
+async def change_client_trusted_status(
+    tenant_id: UUID,
+    request: TrustedChange,
+    admin: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _load_client(db, tenant_id)
+    context = dict(tenant.context or {})
+    context["admin_verified_bypass"] = bool(request.verified)
+    context["admin_verified_bypass_by"] = admin["email"] if request.verified else None
+    context["admin_verified_bypass_at"] = datetime.utcnow().isoformat() if request.verified else None
+    tenant.context = context
+    flag_modified(tenant, "context")
+    await db.commit()
+    return {"id": str(tenant.id), "admin_verified_bypass": bool(request.verified)}
+
+
+@router.post("/clients/{tenant_id}/message-limits")
+async def change_client_message_limits(
+    tenant_id: UUID,
+    request: MessageLimitsChange,
+    admin: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if request.included_messages_per_month < 0 or request.additional_messages_per_month < 0:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Message limits cannot be negative.")
+    if request.included_messages_per_month + request.additional_messages_per_month > 1_000_000:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Monthly message limit is too large.")
+    tenant = await _load_client(db, tenant_id)
+    context = dict(tenant.context or {})
+    context["message_limits"] = {
+        "included_messages_per_month": request.included_messages_per_month,
+        "additional_messages_per_month": request.additional_messages_per_month,
+        "updated_by": admin["email"],
+        "updated_at": datetime.utcnow().isoformat(),
+    }
+    tenant.context = context
+    flag_modified(tenant, "context")
+    await db.commit()
+    return {
+        "id": str(tenant.id),
+        **message_limits_for_tenant(tenant),
+    }
 
 
 @router.post("/clients/{tenant_id}/enter")
