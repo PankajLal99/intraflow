@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { 
   MessageSquare, Zap, Shield, BarChart3, Bot, 
   Workflow, CheckCircle2, ArrowRight,
-  Users, TrendingUp, Menu, X, Sparkles, Lock, PlugZap
+  Users, TrendingUp, Menu, X, Sparkles, Lock, PlugZap, Copy, Check
 } from 'lucide-react'
 import { MotionReveal } from '@/components/MotionReveal'
 
@@ -57,6 +57,13 @@ export default function LandingPage() {
   }
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
+  const [copiedMcp, setCopiedMcp] = useState(false)
+
+  const copyMcpUrl = () => {
+    navigator.clipboard?.writeText('https://mcp.intraflow.in/mcp')
+    setCopiedMcp(true)
+    setTimeout(() => setCopiedMcp(false), 1800)
+  }
 
   useEffect(() => {
     const handleScroll = () => {
@@ -123,13 +130,14 @@ export default function LandingPage() {
       name: 'Starter',
       slug: 'starter',
       price: '₹0',
+      originalPrice: '₹999',
       period: '/ month',
       description: 'For one team validating a first WhatsApp workflow',
       features: [
         '2 active or draft workflows',
         '50 live messages + 100 additional messages',
-        'Business-context onboarding',
-        'Sample workflows and live simulator'
+        'Business-context onboarding & Custom AI Builder',
+        'Sample workflows, OpenWA QR & live simulator'
       ],
       cta: 'Start with Starter',
       popular: false
@@ -138,13 +146,14 @@ export default function LandingPage() {
       name: 'Professional',
       slug: 'professional',
       price: '₹0',
+      originalPrice: '₹3,999',
       period: '/ month',
       description: 'For teams operating multiple customer journeys',
       features: [
         'Unlimited workflows',
         '50 live messages + 100 additional messages',
-        'AI agents, groups, and live analytics',
-        'Visual builder and execution traces'
+        'ChatGPT & Gemini OAuth MCP, AI agents & groups',
+        'Visual builder, blocked keywords & execution traces'
       ],
       cta: 'Get Started',
       popular: true
@@ -289,13 +298,13 @@ export default function LandingPage() {
           </MotionReveal>
 
           {/* Stats */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 max-w-4xl mx-auto">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 sm:gap-8 max-w-4xl mx-auto items-stretch">
             {stats.map((stat, index) => (
-              <MotionReveal key={index} delayMs={index * 70}>
-                <div className="bg-white p-6 rounded-xl shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all duration-300">
+              <MotionReveal key={index} delayMs={index * 50} className="h-full">
+                <div className="h-full flex flex-col justify-center bg-white p-6 rounded-xl shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all duration-300">
                   <stat.icon className="h-8 w-8 text-blue-600 mx-auto mb-2" />
-                  <p className="text-3xl font-bold text-gray-900">{stat.value}</p>
-                  <p className="text-sm text-gray-600">{stat.label}</p>
+                  <p className="text-2xl sm:text-3xl font-bold text-gray-900">{stat.value}</p>
+                  <p className="text-sm text-gray-600 mt-1">{stat.label}</p>
                 </div>
               </MotionReveal>
             ))}
@@ -390,8 +399,18 @@ export default function LandingPage() {
                   PKCE S256 Protected
                 </span>
               </div>
-              <div className="rounded-xl border border-white/10 bg-slate-900 p-3.5 font-mono text-sm text-emerald-300 break-all">
-                https://mcp.intraflow.in/mcp
+              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-900 p-2.5 pl-3.5">
+                <span className="flex-1 font-mono text-sm text-emerald-300 break-all">
+                  https://mcp.intraflow.in/mcp
+                </span>
+                <button
+                  type="button"
+                  onClick={copyMcpUrl}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition"
+                >
+                  {copiedMcp ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedMcp ? 'Copied' : 'Copy'}
+                </button>
               </div>
               <p className="text-xs text-slate-400">
                 Add this URL in ChatGPT Connectors or Gemini MCP. You will be redirected to <code className="text-slate-200">intraflow.in/oauth/authorize</code> where your registered email or IntraFlow login credentials complete authorization safely.
@@ -614,10 +633,16 @@ export default function LandingPage() {
                 <div className="text-center mb-6">
                   <h3 className="text-2xl font-bold text-gray-900 mb-2">{plan.name}</h3>
                   <p className="text-gray-600 mb-4">{plan.description}</p>
-                  <div className="flex items-baseline justify-center">
+                  <div className="flex items-baseline justify-center gap-2">
                     <span className="text-5xl font-bold text-gray-900">{plan.price}</span>
-                    <span className="text-gray-600 ml-2">{plan.period}</span>
+                    {plan.originalPrice && (
+                      <span className="text-lg font-medium text-gray-400 line-through">{plan.originalPrice}</span>
+                    )}
+                    <span className="text-gray-600">{plan.period}</span>
                   </div>
+                  <span className="mt-2 inline-block rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                    Free during launch
+                  </span>
                 </div>
 
                 <ul className="space-y-4 mb-8">

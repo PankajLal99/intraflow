@@ -13,7 +13,7 @@ export function MotionReveal({
   children,
   className = '',
   delayMs = 0,
-  yOffset = 18,
+  yOffset = 12,
 }: MotionRevealProps) {
   const ref = useRef<HTMLDivElement | null>(null)
   const [visible, setVisible] = useState(false)
@@ -35,7 +35,7 @@ export function MotionReveal({
           }
         }
       },
-      { threshold: 0.1, rootMargin: '0px 0px -30px 0px' },
+      { threshold: 0.01, rootMargin: '80px 0px 80px 0px' },
     )
     observer.observe(el)
     return () => observer.disconnect()
@@ -45,10 +45,10 @@ export function MotionReveal({
     <div
       ref={ref}
       style={{
-        transitionDelay: `${delayMs}ms`,
+        transitionDelay: `${Math.min(delayMs, 180)}ms`,
         transform: visible ? 'translate3d(0, 0, 0)' : `translate3d(0, ${yOffset}px, 0)`,
       }}
-      className={`transition-all duration-700 ease-out will-change-transform ${
+      className={`transition-all duration-500 ease-out will-change-transform ${
         visible ? 'opacity-100' : 'opacity-0'
       } ${className}`}
     >

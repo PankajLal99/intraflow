@@ -279,6 +279,9 @@ export default function DemoPage() {
                 </div>
                 <div className="flex gap-2">
                   <input
+                    id="demo-mcp-oauth-url"
+                    name="demo-mcp-oauth-url"
+                    aria-label="IntraFlow OAuth MCP URL"
                     readOnly
                     value="https://mcp.intraflow.in/mcp"
                     className="flex-1 rounded-lg border border-white/15 bg-slate-900 px-3 py-2 font-mono text-xs text-emerald-300"
