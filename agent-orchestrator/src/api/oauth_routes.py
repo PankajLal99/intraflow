@@ -54,6 +54,7 @@ TRUSTED_REDIRECT_HOSTS = {
     "gemini.google.com",
     "aistudio.google.com",
     "makersuite.google.com",
+    "oauth-redirect.googleusercontent.com",
     "claude.ai",
     "vscode.dev",
     "intraflow.in",

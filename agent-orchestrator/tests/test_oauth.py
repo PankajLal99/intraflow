@@ -45,6 +45,7 @@ async def test_oauth_dcr_rejects_untrusted_redirect_uris():
                 "redirect_uris": [
                     "https://chatgpt.com/connector_platform_oauth_redirect",
                     "https://gemini.google.com/oauth/callback",
+                    "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-a998d000cdce38226c215145",
                 ],
             },
         )
