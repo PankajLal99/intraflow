@@ -14,10 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.billing.plans import apply_plan, plan_label, public_plans, resolve_plan
 from src.billing.plan_changes import change_tenant_plan
 from src.database.connection import get_db
-from src.database.models import Tenant, TenantUser, TenantStatus, UserRole, UserStatus
+from src.database.models import Tenant, TenantUser, TenantStatus, UserRole, UserStatus, WhatsAppSession
 from src.auth.jwt import create_access_token, get_current_user, require_tenant_roles, verify_token
 from src.services.mfa import confirm_replay_protection, create_challenge, create_enrollment, create_recovery_codes, decrypt_secret, encrypt_secret, hash_code, validate_challenge, verify_mfa
-from src.services.phone_otp import normalize_phone, send_phone_otp, verify_phone_otp
+from src.services.phone_otp import (
+    check_inbound_hi_and_verify,
+    create_inbound_hi_challenge,
+    normalize_phone,
+    send_phone_otp,
+    verify_phone_otp,
+)
 from src.services.auth_rate_limit import enforce_auth_rate_limit
 from src.auth.password import hash_password, verify_password
 from src.config.settings import settings
@@ -376,6 +382,56 @@ async def verify_phone_number(
         "phone_number": phone,
         "verified_at": user.phone_verified_at.isoformat(),
     }
+
+
+@router.post("/2fa/phone/hi-challenge")
+async def create_phone_hi_challenge(
+    request: PhoneOtpRequest,
+    http_request: Request,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Generate a QR + wa.me link so the user sends Hi first (zero-spam verification)."""
+    if not settings.OPENWA_OTP_SESSION_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WhatsApp verification is temporarily disabled until the platform sender is connected.",
+        )
+    user = await db.get(TenantUser, UUID(current_user["user_id"]))
+    phone = normalize_phone(request.phone_number)
+    await enforce_auth_rate_limit(http_request, phone, "phone_hi_challenge", 5, 600)
+    existing = await db.execute(
+        select(TenantUser).where(TenantUser.phone_number == phone, TenantUser.id != user.id)
+    )
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That phone number is already registered.")
+    user.phone_number = phone
+    await db.commit()
+
+    sender_row = (
+        await db.execute(
+            select(WhatsAppSession).where(WhatsAppSession.session_id == settings.OPENWA_OTP_SESSION_ID)
+        )
+    ).scalars().first()
+    db_fallback = sender_row.phone_number if sender_row else None
+    return await create_inbound_hi_challenge(str(user.id), phone, db_phone_fallback=db_fallback)
+
+
+@router.post("/2fa/phone/hi-check")
+async def check_phone_hi_challenge(
+    request: PhoneOtpRequest,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Check if the user's phone number sent Hi / verification code to the platform WhatsApp."""
+    user = await db.get(TenantUser, UUID(current_user["user_id"]))
+    result = await check_inbound_hi_and_verify(str(user.id), request.phone_number)
+    if result.get("verified"):
+        user.phone_number = result["phone_number"]
+        user.phone_verified_at = datetime.utcnow()
+        await db.commit()
+        result["verified_at"] = user.phone_verified_at.isoformat()
+    return result
 
 
 @router.get("/2fa/status")

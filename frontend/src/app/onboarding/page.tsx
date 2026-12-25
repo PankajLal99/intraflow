@@ -73,6 +73,12 @@ export default function OnboardingPage() {
   const [adminVerifiedBypass, setAdminVerifiedBypass] = useState(false)
   const [phoneVerificationRequired, setPhoneVerificationRequired] = useState(false)
   const [phoneBusy, setPhoneBusy] = useState(false)
+  const [hiChallenge, setHiChallenge] = useState<{
+    qr_data_url: string
+    wa_me_url: string
+    sender_phone: string
+    verify_code: string
+  } | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -157,20 +163,68 @@ export default function OnboardingPage() {
   const requestPhoneOtp = async () => {
     setPhoneBusy(true)
     setError('')
+    setNotice('')
     try {
       const response = await axios.post(
-        `${API}/api/v1/auth/2fa/phone/request`,
+        `${API}/api/v1/auth/2fa/phone/hi-challenge`,
         { phone_number: phone },
         { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } },
       )
-      setPhoneSent(true)
-      setNotice(`WhatsApp OTP sent to ${response.data.masked_phone}. It expires in 5 minutes.`)
+      setHiChallenge(response.data)
+      setNotice('Scan the QR or tap Open WhatsApp to send us a Hi from your number.')
     } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Could not send the WhatsApp OTP.')
+      setError(err?.response?.data?.detail || 'Could not start WhatsApp verification.')
     } finally {
       setPhoneBusy(false)
     }
   }
+
+  const checkPhoneHi = async (silent = false) => {
+    if (!silent) {
+      setPhoneBusy(true)
+      setError('')
+    }
+    try {
+      const response = await axios.post(
+        `${API}/api/v1/auth/2fa/phone/hi-check`,
+        { phone_number: phone },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } },
+      )
+      if (response.data.verified) {
+        setPhone(response.data.phone_number)
+        setPhoneVerified(true)
+        setHiChallenge(null)
+        setPhoneSent(false)
+        const user = JSON.parse(localStorage.getItem('user') || '{}')
+        localStorage.setItem('user', JSON.stringify({
+          ...user,
+          phone_number: response.data.phone_number,
+          phone_verified_at: response.data.verified_at,
+        }))
+        setNotice('WhatsApp number verified! You can now continue.')
+      } else if (response.data.otp_sent) {
+        setHiChallenge(null)
+        setPhoneSent(true)
+        setNotice(`Hi received! Enter the 6-digit OTP we replied with to ${response.data.masked_phone}.`)
+      } else if (!silent) {
+        setNotice(response.data.detail || 'Still waiting for your Hi message on WhatsApp.')
+      }
+    } catch (err: any) {
+      if (!silent) {
+        setError(err?.response?.data?.detail || 'Could not check WhatsApp verification.')
+      }
+    } finally {
+      if (!silent) setPhoneBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!hiChallenge || phoneVerified || phoneSent) return
+    const timer = setInterval(() => {
+      checkPhoneHi(true)
+    }, 3500)
+    return () => clearInterval(timer)
+  }, [hiChallenge, phoneVerified, phoneSent])
 
   const verifyPhoneOtp = async () => {
     setPhoneBusy(true)
@@ -327,7 +381,7 @@ export default function OnboardingPage() {
               </h2>
               <p className="mt-1 text-sm text-gray-600">
                 {phoneVerificationRequired
-                  ? 'We send a free 6-digit OTP through the already-connected OpenWA gateway. This number is kept with your account for login verification and support.'
+                  ? 'To keep WhatsApp spam-free, scan our QR code (or tap Open WhatsApp) and send us a Hi from your number first. We verify as soon as your message arrives.'
                   : 'No IntraFlow platform sender number is connected yet. You can finish onboarding now; verification will switch on automatically once the sender is configured.'}
               </p>
             </div>
@@ -335,18 +389,61 @@ export default function OnboardingPage() {
               <input
                 type="tel"
                 value={phone}
-                disabled={phoneVerified}
+                disabled={phoneVerified || Boolean(hiChallenge)}
                 onChange={(event) => setPhone(event.target.value)}
                 className="min-h-11 flex-1 rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-50"
                 placeholder="+91 98765 43210"
               />
-              {!phoneVerified && !phoneSent && (
-                <button type="button" onClick={requestPhoneOtp} disabled={phoneBusy || phone.replace(/\D/g, '').length < 10} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-50">
-                  {phoneBusy ? 'Sending…' : 'Send OTP'}
+              {!phoneVerified && !phoneSent && !hiChallenge && (
+                <button type="button" onClick={requestPhoneOtp} disabled={phoneBusy || phone.replace(/\D/g, '').length < 10} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-50 whitespace-nowrap">
+                  {phoneBusy ? 'Preparing QR…' : 'Get Verification QR'}
                 </button>
               )}
             </div>}
           </div>
+          {phoneVerificationRequired && hiChallenge && !phoneVerified && !phoneSent && (
+            <div className="mt-4 grid gap-4 rounded-xl border border-blue-100 bg-blue-50/50 p-4 sm:grid-cols-[140px_1fr] items-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={hiChallenge.qr_data_url}
+                alt="WhatsApp verification QR"
+                className="h-32 w-32 rounded-lg border bg-white p-1.5 mx-auto"
+              />
+              <div className="space-y-2.5">
+                <p className="text-sm font-semibold text-gray-900">
+                  1. Scan QR or open WhatsApp &amp; send the pre-filled Hi from <span className="font-mono">+{phone.replace(/\D/g, '')}</span>
+                </p>
+                <p className="text-xs text-gray-600">
+                  Verification code: <code className="rounded bg-white px-1.5 py-0.5 font-mono font-semibold text-gray-900 border">{hiChallenge.verify_code}</code> · Auto-checking every 3.5s
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href={hiChallenge.wa_me_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Open WhatsApp &amp; Send Hi
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => checkPhoneHi(false)}
+                    disabled={phoneBusy}
+                    className="inline-flex min-h-10 items-center rounded-lg bg-gray-900 px-4 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    {phoneBusy ? 'Checking…' : "I've sent Hi — Verify"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHiChallenge(null)}
+                    className="inline-flex min-h-10 items-center rounded-lg border border-gray-300 bg-white px-3 text-xs font-medium text-gray-700"
+                  >
+                    Change number
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {phoneVerificationRequired && phoneSent && !phoneVerified && (
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
               <input
