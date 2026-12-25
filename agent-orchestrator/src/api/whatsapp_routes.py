@@ -1311,8 +1311,6 @@ async def dispatch_whatsapp_group_event(
             ctype = "application/octet-stream"
             msg_type = "document"
 
-        from src.config.settings import settings as app_settings
-
         if app_settings.STORE_MEDIA_ON_DISK:
             file_id = str(uuid.uuid4())
             folder = UPLOADS / str(tenant_id)
