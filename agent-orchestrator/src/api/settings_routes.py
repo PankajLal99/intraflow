@@ -68,6 +68,7 @@ def _payload(user: TenantUser, tenant: Tenant, impersonated_by: str | None = Non
             "use_case_name": ctx.get("use_case_name") or None,
             "business_description": ctx.get("business_description") or "",
             "tone": ctx.get("tone") or "",
+            "steer": ctx.get("steer") or "",
         },
         "profile": {
             "full_name": user.full_name or "",

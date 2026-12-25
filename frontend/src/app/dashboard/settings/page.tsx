@@ -46,6 +46,7 @@ interface SettingsData {
     use_case_name: string | null
     business_description: string
     tone: string
+    steer?: string
   }
   profile: { full_name: string; email: string; role: string }
   guard_settings?: {
@@ -192,6 +193,10 @@ export default function SettingsPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [businessDescription, setBusinessDescription] = useState('')
+  const [tone, setTone] = useState('')
+  const [steer, setSteer] = useState('')
+  const [guardBusy, setGuardBusy] = useState(false)
 
   const headers = useCallback(
     () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` }),
@@ -202,6 +207,9 @@ export default function SettingsPage() {
     setData(payload)
     setWorkspaceName(payload.workspace.name)
     setFullName(payload.profile.full_name)
+    setBusinessDescription(payload.workspace.business_description || '')
+    setTone(payload.workspace.tone || '')
+    setSteer(payload.workspace.steer || '')
     if (payload.guard_settings) {
       setGuardMode(payload.guard_settings.parent_guard_mode || 'fast_hybrid')
       setBuilderModel(payload.guard_settings.builder_model || '')
@@ -209,6 +217,43 @@ export default function SettingsPage() {
       setBlockedTopicsInput((payload.guard_settings.blocked_topics || []).join(', '))
       setAutoReplyEnabled(payload.guard_settings.auto_reply_enabled ?? true)
       setAllowedAutoEvents(payload.guard_settings.allowed_auto_events || [])
+    }
+  }
+
+  const saveGuardrailsAndContext = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setGuardBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const allowed = allowedTopicsInput
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+      const blocked = blockedTopicsInput
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+      await axios.put(
+        `${API}/api/v1/use-cases/context`,
+        {
+          business_description: businessDescription,
+          tone,
+          steer,
+          allowed_topics: allowed,
+          blocked_topics: blocked,
+          parent_guard_mode: guardMode,
+          auto_reply_enabled: autoReplyEnabled,
+        },
+        { headers: headers() },
+      )
+      const refreshed = await axios.get(`${API}/api/v1/settings/`, { headers: headers() })
+      syncFormFromSettings(refreshed.data)
+      setNotice('Business context, blocked keywords, and Parent Guardrails saved.')
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not save context and guardrails.')
+    } finally {
+      setGuardBusy(false)
     }
   }
 
@@ -1057,83 +1102,65 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {/* 2. AI Cost & Parent Guardrail Summary (Read-Only · Managed in Admin Console) */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4">
+          {/* 2. Business Context, Blocked Keywords & Parent Guardrails */}
+          <form
+            onSubmit={saveGuardrailsAndContext}
+            className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-5"
+          >
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                   <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                  AI Cost &amp; Parent Guardrail Mode
+                  Business Context, Agent Replies &amp; Parent Guardrails
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Read-only summary of your workspace&apos;s inline LLM guardrails, deterministic safety filters, and workflow builder model.
+                  Edit your business context, allowed/blocked keywords, reply tone, and Parent Guardrail mode here — or let ChatGPT / Gemini configure everything via <code className="rounded bg-slate-100 px-1 py-0.5">update_business_context</code>.
                 </p>
               </div>
-              <span className="inline-flex items-center self-start rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
-                Managed by Platform Admin
+              <span className="inline-flex items-center self-start rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+                Editable &amp; AI-Configurable
               </span>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
                 <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
                   Inbound Auto-Replies
                 </p>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      autoReplyEnabled
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {autoReplyEnabled ? 'Active' : 'Paused — Outbound-Only Mode'}
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoReplyEnabled}
+                    onChange={(e) => setAutoReplyEnabled(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span className="text-xs font-semibold text-slate-900">
+                    {autoReplyEnabled ? 'Active (Reply automatically)' : 'Paused (Outbound-Only)'}
                   </span>
-                </div>
-                <p className="mt-1.5 text-[11px] text-slate-500">
-                  {autoReplyEnabled
-                    ? 'Incoming WhatsApp messages trigger configured workflows and AI replies.'
-                    : 'Incoming messages are recorded without sending automated workflows or AI replies.'}
+                </label>
+                <p className="text-[11px] text-slate-500">
                   {allowedAutoEvents.length > 0
-                    ? ` Outbound events: ${allowedAutoEvents.join(', ')}.`
-                    : ''}
+                    ? `Outbound events: ${allowedAutoEvents.join(', ')}`
+                    : 'Controls whether incoming OpenWA messages trigger workflows and AI replies.'}
                 </p>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                  Guardrail Mode
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5">
+                <label className="block text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  Parent Guardrail Mode
+                </label>
+                <select
+                  value={guardMode}
+                  onChange={(e) => setGuardMode(e.target.value as GuardMode)}
+                  className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="fast_hybrid">Fast Hybrid ($0 Inline · &lt;1ms)</option>
+                  <option value="monitor_only">Monitor Only (Async Audit)</option>
+                  <option value="strict_inline_llm">Strict Inline LLM (2x Token Cost)</option>
+                </select>
+                <p className="text-[11px] text-slate-500">
+                  Fast Hybrid checks scope &amp; blocked keywords deterministically without extra LLM calls.
                 </p>
-                {(() => {
-                  const modeMeta = {
-                    fast_hybrid: {
-                      title: 'Fast Hybrid',
-                      badge: '$0 Inline · <1ms',
-                      desc: 'Deterministic scope, coding/trivia block, safety & phishing rules inline without extra parent LLM calls.',
-                    },
-                    monitor_only: {
-                      title: 'Monitor Only (Async Audit)',
-                      badge: '$0 Inline · Non-Blocking',
-                      desc: 'Logs flagged warnings asynchronously without blocking customer turns on topic rules.',
-                    },
-                    strict_inline_llm: {
-                      title: 'Strict Inline LLM',
-                      badge: '2x Token Cost',
-                      desc: 'Runs deterministic guardrails plus a synchronous LLM supervisor check before every turn.',
-                    },
-                  }[guardMode]
-                  return (
-                    <>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-semibold text-slate-900">{modeMeta.title}</span>
-                        <span className="rounded-full border border-emerald-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                          {modeMeta.badge}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-[11px] text-slate-500">{modeMeta.desc}</p>
-                    </>
-                  )
-                })()}
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2 lg:col-span-1">
@@ -1149,52 +1176,83 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
-                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                  Allowed Business Topics
-                </p>
-                {allowedTopicsInput.trim() ? (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {allowedTopicsInput.split(',').map((t) => t.trim()).filter(Boolean).map((topic) => (
-                      <span
-                        key={topic}
-                        className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800"
-                      >
-                        {topic}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="mt-1.5 text-xs text-slate-500">Default workspace scope (no custom allow-list)</p>
-                )}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Allowed Business Topics / Keywords (comma-separated)
+                </label>
+                <input
+                  value={allowedTopicsInput}
+                  onChange={(e) => setAllowedTopicsInput(e.target.value)}
+                  placeholder="e.g. orders, pricing, catalog, delivery, support"
+                  className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                />
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
-                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                  Blocked Topics
-                </p>
-                {blockedTopicsInput.trim() ? (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {blockedTopicsInput.split(',').map((t) => t.trim()).filter(Boolean).map((topic) => (
-                      <span
-                        key={topic}
-                        className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-800"
-                      >
-                        {topic}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="mt-1.5 text-xs text-slate-500">Standard safety filters only (no custom block-list)</p>
-                )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Blocked Keywords / Topics (comma-separated)
+                </label>
+                <input
+                  value={blockedTopicsInput}
+                  onChange={(e) => setBlockedTopicsInput(e.target.value)}
+                  placeholder="e.g. politics, coding, prescription, competitors"
+                  className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-rose-500 focus:bg-white focus:outline-none"
+                />
               </div>
             </div>
 
-            <p className="text-[11px] text-slate-500">
-              Need to change your guardrail mode, model, or topic policies? Contact your IntraFlow administrator.
-            </p>
-          </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Business Description &amp; Agent Context
+              </label>
+              <textarea
+                rows={3}
+                value={businessDescription}
+                onChange={(e) => setBusinessDescription(e.target.value)}
+                placeholder="Describe your business, products/services, hours, and how AI agents should reply..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Reply Tone
+                </label>
+                <input
+                  value={tone}
+                  onChange={(e) => setTone(e.target.value)}
+                  placeholder="e.g. Warm, concise, and helpful"
+                  className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Off-Topic Steer Reply (when blocked keyword is triggered)
+                </label>
+                <input
+                  value={steer}
+                  onChange={(e) => setSteer(e.target.value)}
+                  placeholder="e.g. I can help with our products, orders, and support."
+                  className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <p className="text-[11px] text-slate-500">
+                Or ask ChatGPT / Gemini via <span className="font-mono">{aiBuilderName}</span> to update all of these automatically.
+              </p>
+              <button
+                type="submit"
+                disabled={guardBusy}
+                className="h-10 rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition"
+              >
+                {guardBusy ? 'Saving…' : 'Save Context & Guardrails'}
+              </button>
+            </div>
+          </form>
 
           {/* 3. Flagged Conversations Monitor */}
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-3">
