@@ -55,6 +55,7 @@ TRUSTED_REDIRECT_HOSTS = {
     "aistudio.google.com",
     "makersuite.google.com",
     "oauth-redirect.googleusercontent.com",
+    "oauth-redirect-sandbox.googleusercontent.com",
     "claude.ai",
     "vscode.dev",
     "intraflow.in",
@@ -216,6 +217,7 @@ async def register_client(request: Request, body: RegisterClientRequest):
     await enforce_auth_rate_limit(request, body.client_name, "oauth_register", limit=30, window=300)
     for uri in body.redirect_uris:
         if not is_allowed_redirect_uri(uri):
+            logger.warning("OAuth DCR rejected redirect_uri=%s client_name=%s", uri, body.client_name)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Redirect URI is not on the trusted AI connector allowlist: {uri}",
