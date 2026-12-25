@@ -3,8 +3,8 @@ import Link from 'next/link'
 import { ArrowRight, CheckCircle2, MessageSquare, ShieldCheck, Workflow } from 'lucide-react'
 
 export const metadata: Metadata = {
-  title: 'OpenWA WhatsApp Automation with AI Workflows',
-  description: 'Pair your existing WhatsApp account with OpenWA, build plain-English workflows, test every branch, and monitor live replies. Free during launch.',
+  title: 'OpenWA WhatsApp Automation + ChatGPT & Gemini MCP',
+  description: 'Pair your existing WhatsApp account with OpenWA, connect ChatGPT or Gemini via OAuth MCP to build plain-English workflows, test every branch, and monitor live replies.',
   alternates: { canonical: '/openwa-whatsapp-automation' },
   robots: { index: true, follow: true },
 }

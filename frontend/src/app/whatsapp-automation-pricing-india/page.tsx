@@ -3,8 +3,8 @@ import Link from 'next/link'
 import { ArrowRight, Check } from 'lucide-react'
 
 export const metadata: Metadata = {
-  title: 'Affordable WhatsApp Automation Pricing in India',
-  description: 'IntraFlow OpenWA plans are free during launch, with transparent included message units, AI workflows, and live testing.',
+  title: 'Affordable OpenWA WhatsApp & AI MCP Pricing in India',
+  description: 'IntraFlow OpenWA plans are free during launch, with ChatGPT & Gemini OAuth MCP workflow building, transparent message units, and live testing.',
   alternates: { canonical: '/whatsapp-automation-pricing-india' },
   robots: { index: true, follow: true },
 }
@@ -35,7 +35,7 @@ export default function PricingIndiaPage() {
               <h2 className="text-xl font-bold">{plan.name}</h2>
               <p className="mt-3 text-3xl font-black">{plan.price}<span className="text-sm font-normal text-slate-400">{plan.price !== 'Custom' ? '/month' : ''}</span></p>
               <ul className="mt-6 space-y-3 text-sm text-slate-200">
-                {[plan.units, plan.workflows, 'OpenWA QR pairing and live inbox', 'Workflow traces and guardrails'].map((item) => (
+                {[plan.units, plan.workflows, 'OpenWA QR pairing and live inbox', 'ChatGPT & Gemini OAuth MCP AI Builder', 'Workflow traces and guardrails'].map((item) => (
                   <li key={item} className="flex gap-2"><Check className="h-4 w-4 shrink-0 text-emerald-300" />{item}</li>
                 ))}
               </ul>

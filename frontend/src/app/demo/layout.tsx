@@ -1,9 +1,16 @@
 import type { Metadata } from 'next'
 
 export const metadata: Metadata = {
-  title: 'OpenWA WhatsApp Automation Demo',
-  description: 'See a paired WhatsApp message move through an AI-assisted OpenWA workflow, branch trace, and reply.',
+  title: 'Interactive OpenWA & ChatGPT / Gemini MCP Demo',
+  description:
+    'Test OpenWA WhatsApp workflows live and preview how ChatGPT and Gemini build, test, and configure IntraFlow workspaces via OAuth 2.1 MCP.',
   alternates: { canonical: '/demo' },
+  openGraph: {
+    title: 'Interactive OpenWA & ChatGPT / Gemini MCP Demo | IntraFlow',
+    description:
+      'Run sample OpenWA WhatsApp turns and see ChatGPT & Gemini build automated workflows via OAuth MCP.',
+    url: 'https://intraflow.in/demo',
+  },
   robots: { index: true, follow: true },
 }
 

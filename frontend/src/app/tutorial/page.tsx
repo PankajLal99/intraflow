@@ -8,13 +8,14 @@ import {
   Play,
   Workflow,
 } from 'lucide-react'
+import { MotionReveal } from '@/components/MotionReveal'
 
 const phases = [
   {
     number: '01',
     title: 'Create and shape the workspace',
-    summary: 'Create an account, choose a plan, and select the business context.',
-    checks: ['Choose Starter or Professional.', 'Pick a use case.', 'Review the draft workflows added for that use case.'],
+    summary: 'Create an account, choose a plan, and select a preset or Custom AI Builder use case.',
+    checks: ['Choose Starter or Professional.', 'Pick a use case or Custom AI Builder.', 'Optionally connect ChatGPT or Gemini via OAuth MCP.'],
     href: '/signup?plan=starter',
     cta: 'Create workspace',
   },
@@ -22,15 +23,15 @@ const phases = [
     number: '02',
     title: 'Test before going live',
     summary: 'Run a sample customer message and inspect the exact steps and reply.',
-    checks: ['Open a draft workflow.', 'Use Test with a realistic message.', 'Confirm the parent guard and route in the trace.'],
+    checks: ['Open a draft workflow or ask ChatGPT / Gemini.', 'Use Test with a realistic message.', 'Confirm the Parent Guard and route in the trace.'],
     href: '/demo',
     cta: 'See a trace',
   },
   {
     number: '03',
     title: 'Connect and operate',
-    summary: 'Pair WhatsApp only when the draft behaves as expected.',
-    checks: ['Open Settings and scan the WhatsApp QR.', 'Activate the approved workflow.', 'Monitor messages, deliveries, and execution history.'],
+    summary: 'Pair WhatsApp via OpenWA QR only when the draft behaves as expected.',
+    checks: ['Open Settings and scan the OpenWA WhatsApp QR.', 'Activate the approved workflow.', 'Monitor messages, deliveries, and flagged turns.'],
     href: '/login',
     cta: 'Open workspace',
   },
@@ -88,8 +89,9 @@ export default function TutorialPage() {
         </div>
 
         <div className="mt-10 space-y-4">
-          {phases.map((phase) => (
-            <section key={phase.number} className="grid gap-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-[64px_1fr_auto] sm:items-start sm:p-6">
+          {phases.map((phase, idx) => (
+            <MotionReveal key={phase.number} delayMs={idx * 80}>
+              <section className="grid gap-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm hover:shadow-md transition-shadow sm:grid-cols-[64px_1fr_auto] sm:items-start sm:p-6">
               <span className="text-2xl font-black text-blue-600">{phase.number}</span>
               <div>
                 <h2 className="text-xl font-bold text-slate-950">{phase.title}</h2>
@@ -107,7 +109,8 @@ export default function TutorialPage() {
                 {phase.cta}
                 <ArrowRight className="h-4 w-4" />
               </Link>
-            </section>
+              </section>
+            </MotionReveal>
           ))}
         </div>
 

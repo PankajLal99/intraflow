@@ -7,6 +7,7 @@ import {
   Workflow, CheckCircle2, ArrowRight,
   Users, TrendingUp, Menu, X, Sparkles, Lock, PlugZap
 } from 'lucide-react'
+import { MotionReveal } from '@/components/MotionReveal'
 
 export default function LandingPage() {
   const productSchema = {
@@ -23,6 +24,36 @@ export default function LandingPage() {
       priceCurrency: 'INR',
       priceSpecification: { '@type': 'UnitPriceSpecification', unitText: 'month' },
     },
+  }
+  const faqSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: [
+      {
+        '@type': 'Question',
+        name: 'How do I connect ChatGPT or Gemini to IntraFlow MCP?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Register an IntraFlow workspace first, then add https://mcp.intraflow.in/mcp in ChatGPT Connectors or Gemini MCP. Complete OAuth 2.1 PKCE consent using a matching email or your IntraFlow login ID and password.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'Can ChatGPT or Gemini configure my OpenWA workflows and business guardrails?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Yes. Once authorized, ChatGPT and Gemini can check workspace progress, update business context and blocked keywords, pair OpenWA sessions, create multi-turn workflows, and run safe tests.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'Is OpenWA WhatsApp automation free during launch?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Yes. Starter and Professional plans are ₹0 during launch with 50 included live messages plus 100 extra messages per month. Test and simulator runs do not count.',
+        },
+      },
+    ],
   }
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
@@ -121,8 +152,9 @@ export default function LandingPage() {
   ]
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
+    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50 overflow-x-hidden">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(productSchema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />
       {/* Navigation */}
       <nav className={`fixed top-0 w-full z-50 transition-all duration-300 ${
         scrolled ? 'bg-white/95 backdrop-blur-md shadow-lg' : 'bg-transparent'
@@ -185,48 +217,87 @@ export default function LandingPage() {
       </nav>
 
       {/* Hero Section */}
-      <section className="pt-32 pb-20 px-4">
-        <div className="max-w-7xl mx-auto text-center">
-          <div className="inline-block mb-4">
-            <span className="bg-blue-100 text-blue-600 px-4 py-2 rounded-full text-sm font-semibold">
+      <section className="relative pt-32 pb-20 px-4 overflow-hidden">
+        <div aria-hidden className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 h-96 w-[44rem] rounded-full bg-gradient-to-r from-emerald-200/40 via-blue-200/40 to-purple-200/40 blur-3xl" />
+        <div className="relative max-w-7xl mx-auto text-center">
+          <MotionReveal delayMs={0}>
+            <div className="inline-flex items-center gap-2 mb-5 bg-blue-100/90 text-blue-700 px-4 py-2 rounded-full text-sm font-semibold border border-blue-200/80 shadow-sm">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-500" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600" />
+              </span>
               OpenWA WhatsApp Automation · ChatGPT &amp; Gemini MCP Ready
-            </span>
-          </div>
+            </div>
+          </MotionReveal>
           
-          <h1 className="text-5xl md:text-7xl font-bold text-gray-900 mb-6 leading-tight">
-            Pair WhatsApp.
-            <span className="bg-gradient-to-r from-emerald-500 via-blue-600 to-purple-600 bg-clip-text text-transparent"> Build with ChatGPT &amp; Gemini. </span>
-            Go live safely.
-          </h1>
+          <MotionReveal delayMs={80}>
+            <h1 className="text-5xl md:text-7xl font-bold text-gray-900 mb-6 leading-tight tracking-tight">
+              Pair WhatsApp.
+              <span className="animate-gradient-text bg-gradient-to-r from-emerald-500 via-blue-600 to-purple-600 bg-clip-text text-transparent"> Build with ChatGPT &amp; Gemini. </span>
+              Go live safely.
+            </h1>
+          </MotionReveal>
           
-          <p className="text-xl md:text-2xl text-gray-600 mb-8 max-w-3xl mx-auto">
-            Connect your business WhatsApp with OpenWA, link ChatGPT or Gemini via secure OAuth MCP after registration, build automated AI workflows, and test every branch before going live.
-          </p>
+          <MotionReveal delayMs={160}>
+            <p className="text-xl md:text-2xl text-gray-600 mb-8 max-w-3xl mx-auto">
+              Connect your business WhatsApp with OpenWA, link ChatGPT or Gemini via secure OAuth MCP after registration, build automated AI workflows, and test every branch before going live.
+            </p>
+          </MotionReveal>
 
-          <div className="flex flex-col sm:flex-row gap-4 justify-center mb-12">
-            <Link 
-              href="/signup?plan=starter"
-              className="group bg-gradient-to-r from-blue-600 to-purple-600 text-white px-8 py-4 rounded-xl hover:shadow-2xl transition-all transform hover:scale-105 flex items-center justify-center space-x-2"
-            >
-              <span className="font-semibold">Create OpenWA workspace</span>
-              <ArrowRight className="h-5 w-5 group-hover:translate-x-1 transition-transform" />
-            </Link>
-            <Link
-              href="/demo"
-              className="border-2 border-gray-300 text-gray-700 px-8 py-4 rounded-xl hover:border-blue-600 hover:text-blue-600 transition-all"
-            >
-              View 3-minute demo
-            </Link>
-          </div>
+          <MotionReveal delayMs={220}>
+            <div className="flex flex-col sm:flex-row gap-4 justify-center mb-12">
+              <Link 
+                href="/signup?plan=starter"
+                className="group bg-gradient-to-r from-blue-600 to-purple-600 text-white px-8 py-4 rounded-xl shadow-lg hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-0.5 flex items-center justify-center space-x-2"
+              >
+                <span className="font-semibold">Create OpenWA workspace</span>
+                <ArrowRight className="h-5 w-5 group-hover:translate-x-1 transition-transform" />
+              </Link>
+              <Link
+                href="/demo"
+                className="border-2 border-gray-300 bg-white/80 backdrop-blur text-gray-700 px-8 py-4 rounded-xl hover:border-blue-600 hover:text-blue-600 hover:shadow-md transition-all duration-300"
+              >
+                View 3-minute demo
+              </Link>
+            </div>
+          </MotionReveal>
+
+          {/* Floating Live AI + OpenWA Pipeline Strip */}
+          <MotionReveal delayMs={280}>
+            <div className="animate-float-slow mx-auto mb-12 max-w-4xl rounded-2xl border border-slate-200/90 bg-white/90 backdrop-blur-md p-4 shadow-xl">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left text-xs">
+                <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
+                  <p className="font-semibold text-emerald-700 flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5" /> 1. ChatGPT / Gemini OAuth
+                  </p>
+                  <p className="mt-1 text-slate-600">Connects to <span className="font-mono text-slate-800">mcp.intraflow.in/mcp</span> after signup</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
+                  <p className="font-semibold text-blue-700 flex items-center gap-1.5">
+                    <Workflow className="h-3.5 w-3.5" /> 2. AI Context &amp; Flows
+                  </p>
+                  <p className="mt-1 text-slate-600">Sets guardrails, blocked keywords &amp; Yes/No branches</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
+                  <p className="font-semibold text-purple-700 flex items-center gap-1.5">
+                    <MessageSquare className="h-3.5 w-3.5" /> 3. Live OpenWA Replies
+                  </p>
+                  <p className="mt-1 text-slate-600">Tested step-by-step before activating on WhatsApp</p>
+                </div>
+              </div>
+            </div>
+          </MotionReveal>
 
           {/* Stats */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-8 max-w-4xl mx-auto">
             {stats.map((stat, index) => (
-              <div key={index} className="bg-white p-6 rounded-xl shadow-lg hover:shadow-xl transition-shadow">
-                <stat.icon className="h-8 w-8 text-blue-600 mx-auto mb-2" />
-                <p className="text-3xl font-bold text-gray-900">{stat.value}</p>
-                <p className="text-sm text-gray-600">{stat.label}</p>
-              </div>
+              <MotionReveal key={index} delayMs={index * 70}>
+                <div className="bg-white p-6 rounded-xl shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all duration-300">
+                  <stat.icon className="h-8 w-8 text-blue-600 mx-auto mb-2" />
+                  <p className="text-3xl font-bold text-gray-900">{stat.value}</p>
+                  <p className="text-sm text-gray-600">{stat.label}</p>
+                </div>
+              </MotionReveal>
             ))}
           </div>
         </div>
@@ -235,27 +306,30 @@ export default function LandingPage() {
       {/* Features Section */}
       <section id="features" className="py-20 bg-white">
         <div className="max-w-7xl mx-auto px-4">
-          <div className="text-center mb-16">
-            <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4">
-              Everything runs through your OpenWA session
-            </h2>
-            <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-              One primary path: pair your phone, test the workflow, review the trace, then go live.
-            </p>
-          </div>
+          <MotionReveal>
+            <div className="text-center mb-16">
+              <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4">
+                Everything runs through your OpenWA session
+              </h2>
+              <p className="text-xl text-gray-600 max-w-2xl mx-auto">
+                One primary path: pair your phone, test the workflow, review the trace, then go live.
+              </p>
+            </div>
+          </MotionReveal>
 
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
             {features.map((feature, index) => (
-              <div 
-                key={index}
-                className="group bg-gradient-to-br from-white to-gray-50 p-8 rounded-2xl border border-gray-200 hover:border-transparent hover:shadow-2xl transition-all transform hover:-translate-y-2"
-              >
-                <div className={`bg-gradient-to-r ${feature.color} p-3 rounded-xl w-fit mb-4 group-hover:scale-110 transition-transform`}>
-                  <feature.icon className="h-6 w-6 text-white" />
+              <MotionReveal key={index} delayMs={index * 60}>
+                <div 
+                  className="h-full group bg-gradient-to-br from-white to-gray-50 p-8 rounded-2xl border border-gray-200 hover:border-transparent hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-2"
+                >
+                  <div className={`bg-gradient-to-r ${feature.color} p-3 rounded-xl w-fit mb-4 group-hover:scale-110 transition-transform duration-300`}>
+                    <feature.icon className="h-6 w-6 text-white" />
+                  </div>
+                  <h3 className="text-xl font-bold text-gray-900 mb-3">{feature.title}</h3>
+                  <p className="text-gray-600">{feature.description}</p>
                 </div>
-                <h3 className="text-xl font-bold text-gray-900 mb-3">{feature.title}</h3>
-                <p className="text-gray-600">{feature.description}</p>
-              </div>
+              </MotionReveal>
             ))}
           </div>
         </div>
@@ -571,6 +645,28 @@ export default function LandingPage() {
           <p className="text-center text-xs text-gray-500 mt-8">
             Free launch period: Starter and Professional plans include the shown allowances with no platform fee or usage charge for now.
           </p>
+        </div>
+      </section>
+
+      {/* FAQ Section for Users & Search Engines */}
+      <section id="faq" className="py-20 bg-slate-50 border-t border-slate-200/70">
+        <div className="max-w-4xl mx-auto px-4">
+          <MotionReveal>
+            <div className="text-center mb-12">
+              <h2 className="text-3xl md:text-4xl font-bold text-gray-900">Frequently Asked Questions</h2>
+              <p className="mt-2 text-gray-600">Everything about OpenWA pairing, ChatGPT &amp; Gemini OAuth MCP, and launch pricing.</p>
+            </div>
+          </MotionReveal>
+          <div className="space-y-4">
+            {faqSchema.mainEntity.map((item, idx) => (
+              <MotionReveal key={item.name} delayMs={idx * 70}>
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <h3 className="text-base font-bold text-slate-900">{item.name}</h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">{item.acceptedAnswer.text}</p>
+                </div>
+              </MotionReveal>
+            ))}
+          </div>
         </div>
       </section>
 
