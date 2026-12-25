@@ -5,8 +5,8 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import axios from 'axios'
 import {
-  ArrowRight, CalendarClock, Check, Headphones, IndianRupee, Loader2,
-  MessageSquare, Smartphone, Star,
+  ArrowRight, CalendarClock, Check, Copy, Headphones, IndianRupee, Loader2,
+  Lock, MessageSquare, PlugZap, Smartphone, Sparkles, Star,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -62,6 +62,9 @@ export default function OnboardingPage() {
   const [planId, setPlanId] = useState('starter')
   const [current, setCurrent] = useState('')
   const [selected, setSelected] = useState('')
+  const [customName, setCustomName] = useState('')
+  const [customDesc, setCustomDesc] = useState('')
+  const [copiedField, setCopiedField] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -261,7 +264,14 @@ export default function OnboardingPage() {
     try {
       const response = await axios.post(
         `${API}/api/v1/use-cases/apply`,
-        { use_case: selected, add_samples: true },
+        selected === 'custom'
+          ? {
+              use_case: 'custom',
+              add_samples: false,
+              use_case_name: customName.trim() || `${workspace || 'Custom'} AI Builder`,
+              business_description: customDesc.trim() || undefined,
+            }
+          : { use_case: selected, add_samples: true },
         { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
       )
       const tenant = JSON.parse(localStorage.getItem('tenant') || '{}')
@@ -270,6 +280,10 @@ export default function OnboardingPage() {
         use_case: response.data.use_case,
         use_case_name: response.data.use_case_name,
       }))
+      if (selected === 'custom') {
+        router.push('/dashboard/settings')
+        return
+      }
       const added = response.data.workflows_added || []
       if (added.length > 0) {
         router.push('/dashboard/workflows')
@@ -526,7 +540,134 @@ export default function OnboardingPage() {
               </button>
             )
           })}
+
+          {/* Custom Business + ChatGPT / Gemini AI Builder option */}
+          <button
+            type="button"
+            onClick={() => setSelected('custom')}
+            aria-pressed={selected === 'custom'}
+            className={`md:col-span-2 rounded-2xl border bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 p-5 text-left text-white shadow-sm transition ${
+              selected === 'custom'
+                ? 'border-emerald-400 ring-4 ring-emerald-500/25'
+                : 'border-slate-800 hover:border-slate-700 hover:shadow-md'
+            }`}
+          >
+            <div className="flex items-start gap-4">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+                <Sparkles className="h-6 w-6" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 mb-1">
+                      AI Builder {workspace || 'Custom'}
+                    </span>
+                    <h2 className="text-lg font-semibold text-white">Custom Business — Setup with ChatGPT or Gemini</h2>
+                  </div>
+                  <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                    selected === 'custom' ? 'border-emerald-400 bg-emerald-500 text-slate-950' : 'border-white/30 text-transparent'
+                  }`}>
+                    <Check className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <p className="mt-1 text-sm leading-6 text-slate-300">
+                  Have a different business? Connect ChatGPT or Gemini via OAuth MCP to automatically configure your business context, Parent Guard guidelines, OpenWA workflows, and testing.
+                </p>
+              </div>
+            </div>
+          </button>
         </div>
+
+        {selected === 'custom' && (
+          <section className="mt-6 rounded-2xl border border-emerald-200 bg-white p-6 shadow-sm space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <PlugZap className="h-4 w-4 text-emerald-600" />
+                  Connect ChatGPT or Gemini to set up {workspace || 'your business'}
+                </h3>
+                <p className="mt-1 text-xs text-slate-600">
+                  Optionally enter a short focus below, or let ChatGPT / Gemini configure your entire business context &amp; Parent Guard rules via MCP.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 self-start rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200">
+                <Lock className="h-3.5 w-3.5" />
+                OAuth 2.1 PKCE
+              </span>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Business Use Case Title (optional)</label>
+                <input
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  placeholder="e.g. Wholesale Electronics, Real Estate, Salon"
+                  className="w-full h-10 rounded-xl border border-slate-300 px-3 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">What should WhatsApp automate? (optional)</label>
+                <input
+                  value={customDesc}
+                  onChange={(e) => setCustomDesc(e.target.value)}
+                  placeholder="e.g. Share catalog, book visits, answer pricing"
+                  className="w-full h-10 rounded-xl border border-slate-300 px-3 text-sm text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-3">
+              <p className="text-xs font-semibold text-blue-950">
+                1. Add this OAuth MCP link in ChatGPT Connectors or Gemini:
+              </p>
+              <div className="flex gap-2">
+                <input
+                  readOnly
+                  value="https://mcp.intraflow.in/mcp"
+                  className="flex-1 h-9 rounded-lg border border-blue-200 bg-white px-3 font-mono text-xs text-slate-800"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText('https://mcp.intraflow.in/mcp')
+                    setCopiedField('url')
+                    setTimeout(() => setCopiedField(''), 1800)
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  {copiedField === 'url' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedField === 'url' ? 'Copied' : 'Copy OAuth URL'}
+                </button>
+              </div>
+              <p className="text-[11px] text-blue-900">
+                Your ChatGPT / Gemini email should match your IntraFlow email, or sign in with your IntraFlow login ID &amp; password during OAuth consent.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-800">2. Paste this prompt into ChatGPT or Gemini:</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = `Use AI Builder (${workspace || 'IntraFlow'}) to check get_workspace_progress, update my business context & Parent Guard guidelines with update_business_context for ${customName.trim() || workspace || 'my business'}, check OpenWA, and build & test my first workflow.`
+                    navigator.clipboard?.writeText(p)
+                    setCopiedField('prompt')
+                    setTimeout(() => setCopiedField(''), 1800)
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                >
+                  {copiedField === 'prompt' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedField === 'prompt' ? 'Copied Prompt' : 'Copy Prompt'}
+                </button>
+              </div>
+              <p className="font-mono text-xs text-slate-700 bg-white rounded-lg border border-slate-200 p-3">
+                &ldquo;Use AI Builder ({workspace || 'IntraFlow'}) to check get_workspace_progress, update my business context &amp; Parent Guard guidelines with update_business_context for {customName.trim() || workspace || 'my business'}, check OpenWA, and build &amp; test my first workflow.&rdquo;
+              </p>
+            </div>
+          </section>
+        )}
       </main>
 
       <div className="fixed inset-x-0 bottom-0 border-t border-gray-200 bg-white/95 backdrop-blur">
@@ -534,7 +675,11 @@ export default function OnboardingPage() {
           <div className="min-w-0">
             <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Selected</p>
             <p className="truncate text-sm font-semibold text-gray-900">
-              {chosen ? `${chosen.name} · ${chosen.tone}` : 'Choose a business'}
+              {selected === 'custom'
+                ? `${customName.trim() || 'Custom Business'} · AI Builder (ChatGPT / Gemini)`
+                : chosen
+                  ? `${chosen.name} · ${chosen.tone}`
+                  : 'Choose a business'}
             </p>
           </div>
           <button

@@ -219,3 +219,62 @@ async def test_oauth_pkce_flow_single_use_and_revocation():
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert after_rev.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_custom_onboarding_context_update_and_progress():
+    email = f"custom_{uuid4().hex[:8]}@example.com"
+    password = "StrongPassword123!"
+    async with AsyncClient(app=app, base_url="http://test") as client:
+        signup = await client.post(
+            "/api/v1/auth/signup",
+            json={
+                "email": email,
+                "password": password,
+                "tenant_name": "Custom Biz",
+                "plan": "starter",
+            },
+        )
+        assert signup.status_code in (200, 201)
+        headers = {"Authorization": f"Bearer {signup.json()['access_token']}"}
+
+        # Apply custom use case
+        applied = await client.post(
+            "/api/v1/use-cases/apply",
+            json={
+                "use_case": "custom",
+                "add_samples": False,
+                "use_case_name": "Custom Bakery",
+                "business_description": "Artisan cakes and pastries",
+            },
+            headers=headers,
+        )
+        assert applied.status_code == 200
+        assert applied.json()["use_case"] == "custom"
+        assert applied.json()["use_case_name"] == "Custom Bakery"
+
+        # Update full business context & parent guidelines via MCP-backed endpoint
+        updated = await client.put(
+            "/api/v1/use-cases/context",
+            json={
+                "business_description": "Custom cakes, cupcakes, and same-day Bhopal delivery",
+                "tone": "Warm and friendly",
+                "steer": "I can help with cake orders, flavors, and delivery.",
+                "allowed_topics": ["cakes", "flavors", "delivery"],
+                "blocked_topics": ["politics", "coding"],
+                "parent_guard_mode": "strict_inline_llm",
+            },
+            headers=headers,
+        )
+        assert updated.status_code == 200
+        data = updated.json()
+        assert data["allowed_topics"] == ["cakes", "flavors", "delivery"]
+        assert data["blocked_topics"] == ["politics", "coding"]
+        assert data["parent_guard_mode"] == "strict_inline_llm"
+
+        # Progress endpoint reports next step
+        prog = await client.get("/api/v1/use-cases/progress", headers=headers)
+        assert prog.status_code == 200
+        assert prog.json()["workspace_name"] == "Custom Biz"
+        assert len(prog.json()["steps"]) == 5
+        assert "OpenWA" in prog.json()["next_step"]
