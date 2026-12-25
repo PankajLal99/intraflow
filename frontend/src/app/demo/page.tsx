@@ -17,6 +17,7 @@ import {
   Workflow,
 } from 'lucide-react'
 import { MotionReveal } from '@/components/MotionReveal'
+import { ChatGPTLogo, GeminiLogo } from '@/components/AiBrandLogos'
 
 const SAMPLE_SCENARIOS = [
   {
@@ -220,10 +221,15 @@ export default function DemoPage() {
                   key={name}
                   type="button"
                   onClick={() => setAiClient(name)}
-                  className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
                     aiClient === name ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
                   }`}
                 >
+                  {name === 'ChatGPT' ? (
+                    <ChatGPTLogo className="h-3.5 w-3.5" />
+                  ) : (
+                    <GeminiLogo className="h-3.5 w-3.5" />
+                  )}
                   {name}
                 </button>
               ))}

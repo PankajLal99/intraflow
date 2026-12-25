@@ -8,6 +8,7 @@ import {
   Users, TrendingUp, Menu, X, Sparkles, Lock, PlugZap, Copy, Check
 } from 'lucide-react'
 import { MotionReveal } from '@/components/MotionReveal'
+import { ChatGPTLogo, GeminiLogo } from '@/components/AiBrandLogos'
 
 export default function LandingPage() {
   const productSchema = {
@@ -235,7 +236,11 @@ export default function LandingPage() {
                 <span className="animate-pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-500" />
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600" />
               </span>
-              OpenWA WhatsApp Automation · ChatGPT &amp; Gemini MCP Ready
+              OpenWA WhatsApp Automation ·
+              <ChatGPTLogo className="h-4 w-4 text-slate-900" />
+              ChatGPT &amp;
+              <GeminiLogo className="h-4 w-4" />
+              Gemini MCP Ready
             </div>
           </MotionReveal>
           
@@ -349,10 +354,18 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4">
           <div className="grid lg:grid-cols-2 gap-12 items-center">
             <div>
-              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
-                <Sparkles className="h-3.5 w-3.5" />
-                ChatGPT &amp; Gemini MCP Integration
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  ChatGPT &amp; Gemini MCP Integration
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium text-white">
+                  <ChatGPTLogo className="h-3.5 w-3.5 text-emerald-300" /> ChatGPT
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium text-white">
+                  <GeminiLogo className="h-3.5 w-3.5" /> Gemini
+                </span>
+              </div>
               <h2 className="mt-4 text-3xl md:text-5xl font-bold leading-tight">
                 Connect ChatGPT or Gemini to build OpenWA workflows automatically.
               </h2>

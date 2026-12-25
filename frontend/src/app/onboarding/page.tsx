@@ -8,6 +8,7 @@ import {
   ArrowRight, CalendarClock, Check, Copy, Headphones, IndianRupee, Loader2,
   Lock, MessageSquare, PlugZap, Smartphone, Sparkles, Star,
 } from 'lucide-react'
+import { ChatGPTLogo, GeminiLogo } from '@/components/AiBrandLogos'
 import type { LucideIcon } from 'lucide-react'
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
@@ -559,9 +560,17 @@ export default function OnboardingPage() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <span className="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 mb-1">
-                      AI Builder {workspace || 'Custom'}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                      <span className="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                        AI Builder {workspace || 'Custom'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-white">
+                        <ChatGPTLogo className="h-3 w-3 text-emerald-300" /> ChatGPT
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-white">
+                        <GeminiLogo className="h-3 w-3" /> Gemini
+                      </span>
+                    </div>
                     <h2 className="text-lg font-semibold text-white">Custom Business — Setup with ChatGPT or Gemini</h2>
                   </div>
                   <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
