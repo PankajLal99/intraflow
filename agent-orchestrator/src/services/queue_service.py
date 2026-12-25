@@ -183,6 +183,9 @@ async def _persist_whatsapp_turn(
     test_mode: bool = False,
 ) -> tuple[str, str | None]:
     """Persist contact, conversation, messages, and optional workflow execution."""
+    from src.config.settings import settings
+    if not settings.STORE_WHATSAPP_CHATS and not test_mode and not flagged:
+        return "", None
     import uuid
     from datetime import datetime
     from sqlalchemy import select, and_

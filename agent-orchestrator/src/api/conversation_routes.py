@@ -308,20 +308,29 @@ async def send_message(
 
     attachment = None
     if payload:
+        from src.config.settings import settings as app_settings
         from src.agents.parent_agent import _image_kind
         detected = _image_kind(payload)
         kind = "image" if detected else "file"
         stored_type = detected or content_type or "application/octet-stream"
-        file_id = str(uuid.uuid4())
-        folder = UPLOADS / str(tenant_id)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / file_id).write_bytes(payload)
-        attachment = {
-            "file_id": file_id,
-            "filename": filename,
-            "content_type": stored_type,
-            "kind": kind,
-        }
+        if app_settings.STORE_MEDIA_ON_DISK:
+            file_id = str(uuid.uuid4())
+            folder = UPLOADS / str(tenant_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / file_id).write_bytes(payload)
+            attachment = {
+                "file_id": file_id,
+                "filename": filename,
+                "content_type": stored_type,
+                "kind": kind,
+            }
+        else:
+            attachment = {
+                "filename": filename,
+                "content_type": stored_type,
+                "kind": kind,
+                "size": len(payload),
+            }
 
     message = Message(
         tenant_id=tenant_id,

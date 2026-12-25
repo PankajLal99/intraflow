@@ -1302,17 +1302,27 @@ async def dispatch_whatsapp_group_event(
             ctype = "application/octet-stream"
             msg_type = "document"
 
-        file_id = str(uuid.uuid4())
-        folder = UPLOADS / str(tenant_id)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / file_id).write_bytes(image_bytes)
-        attachment_meta = {
-            "file_id": file_id,
-            "filename": fname,
-            "content_type": ctype,
-            "kind": kind,
-            "size": len(image_bytes),
-        }
+        from src.config.settings import settings as app_settings
+
+        if app_settings.STORE_MEDIA_ON_DISK:
+            file_id = str(uuid.uuid4())
+            folder = UPLOADS / str(tenant_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / file_id).write_bytes(image_bytes)
+            attachment_meta = {
+                "file_id": file_id,
+                "filename": fname,
+                "content_type": ctype,
+                "kind": kind,
+                "size": len(image_bytes),
+            }
+        else:
+            attachment_meta = {
+                "filename": fname,
+                "content_type": ctype,
+                "kind": kind,
+                "size": len(image_bytes),
+            }
 
     db.add(
         Message(
@@ -1903,6 +1913,19 @@ async def send_openwa_direct_message(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Enter a valid phone number.")
         clean_to = digits
         phone_display = digits
+
+    from src.config.settings import settings as app_settings
+    if not app_settings.STORE_WHATSAPP_CHATS:
+        queued = await queue_openwa_outbound({
+            "session_id": session_id,
+            "to": clean_to,
+            "text": text,
+            "event_type": "direct_chat",
+        })
+        return {
+            "status": "queued" if queued else "failed",
+            "to": clean_to,
+        }
 
     scoped_wa = f"{clean_to}#{str(tenant_id)[:8]}"
     contact = (

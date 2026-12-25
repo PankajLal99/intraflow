@@ -38,6 +38,8 @@ class Settings(BaseSettings):
         "admin_required" if os.getenv("ENVIRONMENT", "production") != "development" else "optional",
     )
     OPENWA_OTP_SESSION_ID: str = os.getenv("OPENWA_OTP_SESSION_ID", "intra-techno-solutions-pvt-ltd-wa")
+    STORE_MEDIA_ON_DISK: bool = os.getenv("STORE_MEDIA_ON_DISK", "false").lower() == "true"
+    STORE_WHATSAPP_CHATS: bool = os.getenv("STORE_WHATSAPP_CHATS", "false").lower() == "true"
     PLATFORM_ADMIN_EMAIL: str = os.getenv("PLATFORM_ADMIN_EMAIL", "")
     PLATFORM_ADMIN_PASSWORD: str = os.getenv("PLATFORM_ADMIN_PASSWORD", "")
     
