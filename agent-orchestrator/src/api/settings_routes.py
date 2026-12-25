@@ -53,6 +53,12 @@ def _payload(user: TenantUser, tenant: Tenant, impersonated_by: str | None = Non
             "slug": tenant.slug,
             "plan": plan_value(tenant.plan),
             "plan_label": str(ctx.get("custom_plan_label") or "Custom") if ctx.get("billing_mode") == "custom" else plan_label(tenant.plan),
+            "billing_mode": str(ctx.get("billing_mode") or "standard"),
+            "website_connection_enabled": (
+                bool(ctx["website_connection_enabled"])
+                if "website_connection_enabled" in ctx
+                else bool(ctx.get("website_connection") or tenant.slug == "manish-traders")
+            ),
             "status": tenant.status.value if hasattr(tenant.status, "value") else str(tenant.status),
             "max_workflows": tenant.max_workflows,
             "included_messages_per_month": limits["included_messages_per_month"],

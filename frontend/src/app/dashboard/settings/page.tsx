@@ -37,6 +37,8 @@ interface SettingsData {
     slug: string
     plan: string
     plan_label?: string
+    billing_mode?: string
+    website_connection_enabled?: boolean
     status: string
     max_workflows: number | null
     max_messages_per_month: number | null
@@ -143,14 +145,13 @@ export default function SettingsPage() {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
 
-  // AI Cost & Guardrail controls
+  // AI Cost & Guardrail summary (read-only)
   const [guardMode, setGuardMode] = useState<GuardMode>('fast_hybrid')
   const [builderModel, setBuilderModel] = useState('')
   const [allowedTopicsInput, setAllowedTopicsInput] = useState('')
   const [blockedTopicsInput, setBlockedTopicsInput] = useState('')
   const [autoReplyEnabled, setAutoReplyEnabled] = useState(true)
   const [allowedAutoEvents, setAllowedAutoEvents] = useState<string[]>([])
-  const [guardBusy, setGuardBusy] = useState(false)
 
   // MCP Auto-Connect state
   const [mcpKeyName, setMcpKeyName] = useState('ChatGPT / Gemini')
@@ -178,6 +179,7 @@ export default function SettingsPage() {
   const [mfaPassword, setMfaPassword] = useState('')
   const [mfaCode, setMfaCode] = useState('')
   const [mfaQr, setMfaQr] = useState('')
+  const [mfaSecret, setMfaSecret] = useState('')
   const [mfaRecoveryCodes, setMfaRecoveryCodes] = useState<string[]>([])
   const [mfaBusy, setMfaBusy] = useState(false)
 
@@ -187,9 +189,9 @@ export default function SettingsPage() {
   const [openwaNote, setOpenwaNote] = useState('')
   const [isPlatformAdminView, setIsPlatformAdminView] = useState(false)
 
-  // Connected Website (POS / ERP)
+  // Connected Website (POS / ERP) — shown only for custom/enabled workspaces
   const [websiteStatus, setWebsiteStatus] = useState<WebsiteConnectionStatus | null>(null)
-  const [websiteUrl, setWebsiteUrl] = useState('https://mtims-api.intratechnosolutions.com')
+  const [websiteUrl, setWebsiteUrl] = useState('')
   const [websiteUsername, setWebsiteUsername] = useState('')
   const [websitePassword, setWebsitePassword] = useState('')
   const [websiteBusy, setWebsiteBusy] = useState(false)
@@ -263,13 +265,17 @@ export default function SettingsPage() {
     setIsPlatformAdminView(localStorage.getItem('impersonating') === '1')
     axios
       .get(`${API}/api/v1/settings/`, { headers: headers() })
-      .then((response) => syncFormFromSettings(response.data))
+      .then((response) => {
+        syncFormFromSettings(response.data)
+        if (response.data?.workspace?.website_connection_enabled) {
+          loadWebsiteStatus()
+        }
+      })
       .catch(() => setError('Could not load settings.'))
     loadFlagged()
     loadMetaStatus()
     loadOpenwaSessions()
     loadMfaStatus()
-    loadWebsiteStatus()
   }, [headers, loadFlagged, loadMetaStatus, loadOpenwaSessions, loadMfaStatus, loadWebsiteStatus])
 
   const setupMfa = async () => {
@@ -282,6 +288,13 @@ export default function SettingsPage() {
         { headers: headers() },
       )
       setMfaQr(response.data.qr_data_url)
+      try {
+        const uri = response.data.otpauth_uri || ''
+        const parsed = uri ? new URL(uri) : null
+        setMfaSecret(parsed?.searchParams.get('secret') || '')
+      } catch {
+        setMfaSecret('')
+      }
       setNotice('Scan the QR with any free authenticator app, then enter the 6-digit code.')
     } catch (err: any) {
       setError(err?.response?.data?.detail || 'Could not start authenticator setup.')
@@ -301,6 +314,7 @@ export default function SettingsPage() {
       )
       setMfaRecoveryCodes(response.data.recovery_codes || [])
       setMfaQr('')
+      setMfaSecret('')
       setMfaCode('')
       setMfaPassword('')
       if (response.data.access_token) localStorage.setItem('token', response.data.access_token)
@@ -403,12 +417,6 @@ export default function SettingsPage() {
     return () => clearInterval(timer)
   }, [openwaSessions])
 
-  const parseTopicList = (raw: string) =>
-    raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-
   const saveProfile = async (event: React.FormEvent) => {
     event.preventDefault()
     setBusy(true)
@@ -437,32 +445,6 @@ export default function SettingsPage() {
       setError(err?.response?.data?.detail || 'Could not save settings.')
     } finally {
       setBusy(false)
-    }
-  }
-
-  const saveGuardSettings = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setGuardBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      const response = await axios.put(
-        `${API}/api/v1/settings/`,
-        {
-          parent_guard_mode: guardMode,
-          builder_model: builderModel.trim(),
-          allowed_topics: parseTopicList(allowedTopicsInput),
-          blocked_topics: parseTopicList(blockedTopicsInput),
-          auto_reply_enabled: autoReplyEnabled,
-        },
-        { headers: headers() },
-      )
-      syncFormFromSettings(response.data)
-      setNotice('AI cost & Parent Guardrail settings saved.')
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Could not save AI & Guardrail settings.')
-    } finally {
-      setGuardBusy(false)
     }
   }
 
@@ -635,7 +617,7 @@ export default function SettingsPage() {
           Settings &amp; AI Control
         </h1>
         <p className="mt-1 text-sm text-slate-500">
-          Connect ChatGPT / Gemini / Claude via MCP, tune Parent Guardrail cost modes, and manage workspace security.
+          Connect ChatGPT / Gemini / Claude via MCP, review your AI Guardrail configuration, and manage workspace security.
         </p>
       </div>
 
@@ -653,7 +635,8 @@ export default function SettingsPage() {
 
       {data && (
         <>
-          {/* Connected Website (POS / ERP) */}
+          {/* Connected Website (POS / ERP) — only for custom / enabled workspaces */}
+          {data.workspace.website_connection_enabled && (
           <div id="website-connection" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
@@ -700,7 +683,7 @@ export default function SettingsPage() {
                   type="url"
                   value={websiteUrl}
                   onChange={(e) => setWebsiteUrl(e.target.value)}
-                  placeholder="https://mtims-api.intratechnosolutions.com"
+                  placeholder="https://api.your-erp.com"
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none"
                 />
               </div>
@@ -710,7 +693,7 @@ export default function SettingsPage() {
                   type="text"
                   value={websiteUsername}
                   onChange={(e) => setWebsiteUsername(e.target.value)}
-                  placeholder="pankajlal"
+                  placeholder="Website username"
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none"
                 />
               </div>
@@ -740,6 +723,7 @@ export default function SettingsPage() {
               </div>
             </form>
           </div>
+          )}
 
           {/* OpenWA WhatsApp QR Pairing */}
           <div id="openwa-qr" className="rounded-2xl border border-emerald-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4">
@@ -1105,29 +1089,31 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {/* 2. AI Cost & Parent Guardrail Control */}
-          <form
-            onSubmit={saveGuardSettings}
-            className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-5"
-          >
-            <div>
-              <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                AI Cost &amp; Parent Guardrail Mode
+          {/* 2. AI Cost & Parent Guardrail Summary (Read-Only · Managed in Admin Console) */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  AI Cost &amp; Parent Guardrail Mode
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Read-only summary of your workspace&apos;s inline LLM guardrails, deterministic safety filters, and workflow builder model.
+                </p>
               </div>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Control inline LLM spend vs. strictness on every incoming WhatsApp message. Deterministic code, homework, phishing, and spam filters protect your workspace at $0 LLM cost.
-              </p>
+              <span className="inline-flex items-center self-start rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                Managed by Platform Admin
+              </span>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-900">
-                    Enable Inbound WhatsApp AI &amp; Workflow Auto-Replies
-                  </span>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  Inbound Auto-Replies
+                </p>
+                <div className="mt-1.5 flex items-center gap-2">
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                       autoReplyEnabled
                         ? 'bg-emerald-100 text-emerald-800'
                         : 'bg-amber-100 text-amber-800'
@@ -1136,134 +1122,111 @@ export default function SettingsPage() {
                     {autoReplyEnabled ? 'Active' : 'Paused — Outbound-Only Mode'}
                   </span>
                 </div>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  When off, incoming customer messages are recorded without sending workflows or AI replies.
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  {autoReplyEnabled
+                    ? 'Incoming WhatsApp messages trigger configured workflows and AI replies.'
+                    : 'Incoming messages are recorded without sending automated workflows or AI replies.'}
                   {allowedAutoEvents.length > 0
-                    ? ` Automated outbound events restricted to: ${allowedAutoEvents.join(', ')}.`
+                    ? ` Outbound events: ${allowedAutoEvents.join(', ')}.`
                     : ''}
                 </p>
               </div>
-              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
-                <input
-                  type="checkbox"
-                  checked={autoReplyEnabled}
-                  onChange={(e) => setAutoReplyEnabled(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                />
-                <span className="text-xs font-medium text-slate-700">
-                  {autoReplyEnabled ? 'Auto-Replies On' : 'Auto-Replies Stopped'}
-                </span>
-              </label>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  Guardrail Mode
+                </p>
+                {(() => {
+                  const modeMeta = {
+                    fast_hybrid: {
+                      title: 'Fast Hybrid',
+                      badge: '$0 Inline · <1ms',
+                      desc: 'Deterministic scope, coding/trivia block, safety & phishing rules inline without extra parent LLM calls.',
+                    },
+                    monitor_only: {
+                      title: 'Monitor Only (Async Audit)',
+                      badge: '$0 Inline · Non-Blocking',
+                      desc: 'Logs flagged warnings asynchronously without blocking customer turns on topic rules.',
+                    },
+                    strict_inline_llm: {
+                      title: 'Strict Inline LLM',
+                      badge: '2x Token Cost',
+                      desc: 'Runs deterministic guardrails plus a synchronous LLM supervisor check before every turn.',
+                    },
+                  }[guardMode]
+                  return (
+                    <>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-900">{modeMeta.title}</span>
+                        <span className="rounded-full border border-emerald-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          {modeMeta.badge}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-500">{modeMeta.desc}</p>
+                    </>
+                  )
+                })()}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2 lg:col-span-1">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  Workflow Builder Model
+                </p>
+                <p className="mt-1.5 text-xs font-semibold text-slate-900 break-all">
+                  {BUILDER_MODEL_PRESETS.find((p) => p.value === builderModel)?.label || builderModel || 'Workspace Default (.env LLM_MODEL)'}
+                </p>
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Used when generating or refining workflows inside the in-app builder.
+                </p>
+              </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
-              {[
-                {
-                  id: 'fast_hybrid' as GuardMode,
-                  title: 'Fast Hybrid (Recommended)',
-                  badge: '$0 Inline · <1ms',
-                  desc: 'Deterministic scope, coding/trivia block, safety & phishing rules inline. Skips extra parent LLM call (~50%+ lower token bill).',
-                },
-                {
-                  id: 'monitor_only' as GuardMode,
-                  title: 'Monitor Only (Async Audit)',
-                  badge: '$0 Inline · Non-Blocking',
-                  desc: 'Never blocks customer turns on topic rules; logs flagged warnings below & to MCP so ChatGPT/Gemini can review and refine flows.',
-                },
-                {
-                  id: 'strict_inline_llm' as GuardMode,
-                  title: 'Strict Inline LLM',
-                  badge: '2x Token Cost',
-                  desc: 'Runs deterministic guardrails PLUS a synchronous LLM supervisor check before every WhatsApp workflow turn.',
-                },
-              ].map((opt) => {
-                const active = guardMode === opt.id
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setGuardMode(opt.id)}
-                    className={`rounded-xl border p-3.5 text-left transition ${
-                      active
-                        ? 'border-emerald-500 bg-emerald-50/60 ring-1 ring-emerald-500'
-                        : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-900">{opt.title}</span>
-                    </div>
-                    <span className="mt-1 inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
-                      {opt.badge}
-                    </span>
-                    <p className="mt-2 text-[11px] leading-relaxed text-slate-600">{opt.desc}</p>
-                  </button>
-                )
-              })}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  Allowed Business Topics
+                </p>
+                {allowedTopicsInput.trim() ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {allowedTopicsInput.split(',').map((t) => t.trim()).filter(Boolean).map((topic) => (
+                      <span
+                        key={topic}
+                        className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800"
+                      >
+                        {topic}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-1.5 text-xs text-slate-500">Default workspace scope (no custom allow-list)</p>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  Blocked Topics
+                </p>
+                {blockedTopicsInput.trim() ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {blockedTopicsInput.split(',').map((t) => t.trim()).filter(Boolean).map((topic) => (
+                      <span
+                        key={topic}
+                        className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-800"
+                      >
+                        {topic}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-1.5 text-xs text-slate-500">Standard safety filters only (no custom block-list)</p>
+                )}
+              </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block text-xs font-medium text-slate-600">
-                In-App Workflow Builder Model (OpenRouter)
-                <select
-                  value={
-                    BUILDER_MODEL_PRESETS.some((p) => p.value === builderModel)
-                      ? builderModel
-                      : '__custom__'
-                  }
-                  onChange={(e) => {
-                    if (e.target.value !== '__custom__') setBuilderModel(e.target.value)
-                  }}
-                  className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
-                >
-                  {BUILDER_MODEL_PRESETS.map((preset) => (
-                    <option key={preset.value} value={preset.value}>
-                      {preset.label}
-                    </option>
-                  ))}
-                  <option value="__custom__">Custom OpenRouter Model ID…</option>
-                </select>
-              </label>
-
-              <label className="block text-xs font-medium text-slate-600">
-                Custom Model ID (optional override)
-                <input
-                  value={builderModel}
-                  onChange={(e) => setBuilderModel(e.target.value)}
-                  placeholder="e.g. google/gemini-2.5-flash or openai/gpt-4.1-mini"
-                  className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
-                />
-              </label>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block text-xs font-medium text-slate-600">
-                Allowed Business Topics (comma-separated)
-                <input
-                  value={allowedTopicsInput}
-                  onChange={(e) => setAllowedTopicsInput(e.target.value)}
-                  placeholder="e.g. displays, batteries, repair machines, orders"
-                  className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
-                />
-              </label>
-              <label className="block text-xs font-medium text-slate-600">
-                Blocked Topics (comma-separated)
-                <input
-                  value={blockedTopicsInput}
-                  onChange={(e) => setBlockedTopicsInput(e.target.value)}
-                  placeholder="e.g. politics, crypto, movies, competitor names"
-                  className="mt-1 w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
-                />
-              </label>
-            </div>
-
-            <button
-              type="submit"
-              disabled={guardBusy}
-              className="h-10 rounded-xl bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-800 disabled:bg-slate-300 transition"
-            >
-              {guardBusy ? 'Saving…' : 'Save AI & Guardrail Settings'}
-            </button>
-          </form>
+            <p className="text-[11px] text-slate-500">
+              Need to change your guardrail mode, model, or topic policies? Contact your IntraFlow administrator.
+            </p>
+          </div>
 
           {/* 3. Flagged Conversations Monitor */}
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-3">
@@ -1488,36 +1451,75 @@ export default function SettingsPage() {
                       : 'Add a free authenticator app'}
                   </p>
                   {!mfaStatus.enabled && (
-                    <div className="mt-3 space-y-2">
+                    <div className="mt-1.5 space-y-3">
+                      <p className="text-xs text-slate-500">
+                        Works with Google Authenticator, Microsoft Authenticator, or Authy. Confirm your password to generate your setup QR code.
+                      </p>
                       {!mfaQr ? (
                         <div className="flex flex-col gap-2 sm:flex-row">
                           <input
                             type="password"
                             value={mfaPassword}
                             onChange={(event) => setMfaPassword(event.target.value)}
-                            placeholder="Current password"
+                            placeholder="Enter your IntraFlow password"
                             className="h-10 flex-1 rounded-lg border border-slate-300 px-3 text-sm"
                           />
-                          <button type="button" onClick={setupMfa} disabled={mfaBusy || !mfaPassword} className="h-10 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white disabled:opacity-50">
-                            {mfaBusy ? 'Preparing…' : 'Start setup'}
+                          <button type="button" onClick={setupMfa} disabled={mfaBusy || !mfaPassword} className="h-10 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white disabled:opacity-50 whitespace-nowrap">
+                            {mfaBusy ? 'Generating QR…' : 'Generate QR Code'}
                           </button>
                         </div>
                       ) : (
-                        <div className="grid gap-3 sm:grid-cols-[120px_1fr]">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={mfaQr} alt="Authenticator setup QR" className="h-28 w-28 rounded-lg border bg-white p-1" />
-                          <div>
-                            <input
-                              value={mfaCode}
-                              onChange={(event) => setMfaCode(event.target.value)}
-                              inputMode="numeric"
-                              placeholder="6-digit app code"
-                              className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"
-                            />
-                            <button type="button" onClick={confirmMfa} disabled={mfaBusy || !mfaCode.trim()} className="mt-2 h-10 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white disabled:opacity-50">
-                              Verify authenticator
-                            </button>
+                        <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                          <div className="grid gap-3 sm:grid-cols-[128px_1fr] items-center">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={mfaQr} alt="Authenticator setup QR" className="h-32 w-32 rounded-lg border bg-white p-1.5" />
+                            <div className="space-y-2">
+                              <p className="text-xs font-medium text-slate-700">
+                                1. Scan this QR code in your authenticator app, then enter the 6-digit code below.
+                              </p>
+                              <input
+                                value={mfaCode}
+                                onChange={(event) => setMfaCode(event.target.value)}
+                                inputMode="numeric"
+                                placeholder="6-digit app code"
+                                className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                              />
+                              <div className="flex flex-wrap gap-2">
+                                <button type="button" onClick={confirmMfa} disabled={mfaBusy || !mfaCode.trim()} className="h-9 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white disabled:opacity-50">
+                                  {mfaBusy ? 'Verifying…' : 'Verify & Enable'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMfaQr('')
+                                    setMfaSecret('')
+                                    setMfaCode('')
+                                  }}
+                                  className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
                           </div>
+                          {mfaSecret && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[11px] text-slate-600">
+                              <span>
+                                Can&apos;t scan? Manual setup key:{' '}
+                                <code className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-900 border border-slate-200">
+                                  {mfaSecret}
+                                </code>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => copyText('mfa_secret', mfaSecret)}
+                                className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                              >
+                                {copiedField === 'mfa_secret' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                {copiedField === 'mfa_secret' ? 'Copied' : 'Copy key'}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

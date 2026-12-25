@@ -37,7 +37,7 @@ class Settings(BaseSettings):
         "MFA_MODE",
         "admin_required" if os.getenv("ENVIRONMENT", "production") != "development" else "optional",
     )
-    OPENWA_OTP_SESSION_ID: str = os.getenv("OPENWA_OTP_SESSION_ID", "")
+    OPENWA_OTP_SESSION_ID: str = os.getenv("OPENWA_OTP_SESSION_ID", "intra-techno-solutions-pvt-ltd-wa")
     PLATFORM_ADMIN_EMAIL: str = os.getenv("PLATFORM_ADMIN_EMAIL", "")
     PLATFORM_ADMIN_PASSWORD: str = os.getenv("PLATFORM_ADMIN_PASSWORD", "")
     

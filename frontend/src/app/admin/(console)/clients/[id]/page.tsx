@@ -4,8 +4,18 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import axios from 'axios'
-import { Loader2 } from 'lucide-react'
+import { Loader2, ShieldCheck } from 'lucide-react'
 import { API, limitLabel, storeCustomerSession } from '@/lib/workspace'
+
+type GuardMode = 'fast_hybrid' | 'monitor_only' | 'strict_inline_llm'
+
+const BUILDER_MODEL_PRESETS = [
+  { value: '', label: 'Workspace Default (.env LLM_MODEL)' },
+  { value: 'openai/gpt-4.1-mini', label: 'OpenAI GPT-4.1 Mini (Fast & Smart)' },
+  { value: 'openai/gpt-4o-mini', label: 'OpenAI GPT-4o Mini (Ultra Low Cost)' },
+  { value: 'google/gemini-2.5-flash', label: 'Google Gemini 2.5 Flash (Low Cost · Long Context)' },
+  { value: 'anthropic/claude-3.5-haiku', label: 'Anthropic Claude 3.5 Haiku' },
+]
 
 interface Plan {
   id: string
@@ -66,6 +76,24 @@ interface ClientDetail {
   additional_messages_per_month?: number
   agents: { id: string; name: string; enabled: boolean }[]
   admin_verified_bypass?: boolean
+  billing_mode?: string
+  guard_settings?: {
+    parent_guard_mode: GuardMode
+    builder_model: string
+    allowed_topics: string[]
+    blocked_topics: string[]
+    auto_reply_enabled: boolean
+    auto_morning_stock_enabled?: boolean
+    allowed_auto_events?: string[]
+  }
+  website_connection?: {
+    enabled: boolean
+    configured: boolean
+    website_url: string
+    username: string
+    has_password: boolean
+    last_connected_at?: string | null
+  }
   plan_changes: {
     id: string
     actor: string
@@ -90,6 +118,16 @@ export default function AdminClientPage() {
   const [busy, setBusy] = useState('')
   const [includedMessages, setIncludedMessages] = useState(50)
   const [additionalMessages, setAdditionalMessages] = useState(100)
+  const [guardMode, setGuardMode] = useState<GuardMode>('fast_hybrid')
+  const [builderModel, setBuilderModel] = useState('')
+  const [allowedTopicsInput, setAllowedTopicsInput] = useState('')
+  const [blockedTopicsInput, setBlockedTopicsInput] = useState('')
+  const [autoReplyEnabled, setAutoReplyEnabled] = useState(true)
+  const [allowedAutoEvents, setAllowedAutoEvents] = useState<string[]>([])
+  const [websiteEnabled, setWebsiteEnabled] = useState(false)
+  const [websiteUrl, setWebsiteUrl] = useState('')
+  const [websiteUsername, setWebsiteUsername] = useState('')
+  const [websitePassword, setWebsitePassword] = useState('')
 
   const headers = () => ({ Authorization: `Bearer ${localStorage.getItem('platform_token')}` })
 
@@ -103,6 +141,19 @@ export default function AdminClientPage() {
         setStatus(response.data.status)
         setIncludedMessages(response.data.included_messages_per_month ?? 50)
         setAdditionalMessages(response.data.additional_messages_per_month ?? 100)
+        if (response.data.guard_settings) {
+          setGuardMode(response.data.guard_settings.parent_guard_mode || 'fast_hybrid')
+          setBuilderModel(response.data.guard_settings.builder_model || '')
+          setAllowedTopicsInput((response.data.guard_settings.allowed_topics || []).join(', '))
+          setBlockedTopicsInput((response.data.guard_settings.blocked_topics || []).join(', '))
+          setAutoReplyEnabled(response.data.guard_settings.auto_reply_enabled ?? true)
+          setAllowedAutoEvents(response.data.guard_settings.allowed_auto_events || [])
+        }
+        if (response.data.website_connection) {
+          setWebsiteEnabled(Boolean(response.data.website_connection.enabled))
+          setWebsiteUrl(response.data.website_connection.website_url || '')
+          setWebsiteUsername(response.data.website_connection.username || '')
+        }
       })
       .catch(() => setError('Could not load this client.'))
   }
@@ -183,6 +234,58 @@ export default function AdminClientPage() {
       load()
     } catch (err: any) {
       setError(err?.response?.data?.detail || 'Could not update message limits.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const saveGuardSettings = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setBusy('guard')
+    setError('')
+    setNotice('')
+    try {
+      await axios.post(
+        `${API}/api/v1/platform/clients/${params.id}/guard-settings`,
+        {
+          parent_guard_mode: guardMode,
+          builder_model: builderModel.trim(),
+          allowed_topics: allowedTopicsInput.split(',').map((s) => s.trim()).filter(Boolean),
+          blocked_topics: blockedTopicsInput.split(',').map((s) => s.trim()).filter(Boolean),
+          auto_reply_enabled: autoReplyEnabled,
+        },
+        { headers: headers() },
+      )
+      setNotice('AI Cost & Parent Guardrail settings saved for this client.')
+      load()
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not update AI & Guardrail settings.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const saveWebsiteConnection = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setBusy('website')
+    setError('')
+    setNotice('')
+    try {
+      await axios.post(
+        `${API}/api/v1/platform/clients/${params.id}/website-connection`,
+        {
+          enabled: websiteEnabled,
+          website_url: websiteUrl.trim(),
+          username: websiteUsername.trim(),
+          password: websitePassword || undefined,
+        },
+        { headers: headers() },
+      )
+      setWebsitePassword('')
+      setNotice('Connected Website (POS / ERP) settings saved.')
+      load()
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not update Connected Website settings.')
     } finally {
       setBusy('')
     }
@@ -450,6 +553,222 @@ export default function AdminClientPage() {
               </div>
             </section>
           </div>
+          <section className="rounded-xl border bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 font-semibold text-slate-900">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  <span>AI Cost &amp; Parent Guardrail Mode</span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Configured here in the Admin Console. Customers see a non-editable summary in their Settings page.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={saveGuardSettings} className="space-y-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-900">
+                      Enable Inbound WhatsApp AI &amp; Workflow Auto-Replies
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        autoReplyEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {autoReplyEnabled ? 'Active' : 'Paused — Outbound-Only Mode'}
+                    </span>
+                  </div>
+                  {allowedAutoEvents.length > 0 && (
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Automated outbound events: {allowedAutoEvents.join(', ')}
+                    </p>
+                  )}
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={autoReplyEnabled}
+                    onChange={(e) => setAutoReplyEnabled(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span className="text-xs font-medium text-slate-700">
+                    {autoReplyEnabled ? 'Auto-Replies On' : 'Auto-Replies Stopped'}
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                {[
+                  {
+                    id: 'fast_hybrid' as GuardMode,
+                    title: 'Fast Hybrid (Recommended)',
+                    badge: '$0 Inline · <1ms',
+                    desc: 'Deterministic scope, coding/trivia block, safety & phishing rules inline. Skips extra parent LLM call.',
+                  },
+                  {
+                    id: 'monitor_only' as GuardMode,
+                    title: 'Monitor Only (Async Audit)',
+                    badge: '$0 Inline · Non-Blocking',
+                    desc: 'Never blocks customer turns on topic rules; logs flagged warnings asynchronously.',
+                  },
+                  {
+                    id: 'strict_inline_llm' as GuardMode,
+                    title: 'Strict Inline LLM',
+                    badge: '2x Token Cost',
+                    desc: 'Runs deterministic guardrails PLUS a synchronous LLM supervisor check before every turn.',
+                  },
+                ].map((opt) => {
+                  const active = guardMode === opt.id
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setGuardMode(opt.id)}
+                      className={`rounded-xl border p-3.5 text-left transition ${
+                        active
+                          ? 'border-emerald-500 bg-emerald-50/60 ring-1 ring-emerald-500'
+                          : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold text-slate-900">{opt.title}</span>
+                      <span className="mt-1 inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
+                        {opt.badge}
+                      </span>
+                      <p className="mt-2 text-[11px] leading-relaxed text-slate-600">{opt.desc}</p>
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-xs font-medium text-slate-600">
+                  In-App Workflow Builder Model (OpenRouter)
+                  <select
+                    value={BUILDER_MODEL_PRESETS.some((p) => p.value === builderModel) ? builderModel : '__custom__'}
+                    onChange={(e) => {
+                      if (e.target.value !== '__custom__') setBuilderModel(e.target.value)
+                    }}
+                    className="mt-1 w-full h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  >
+                    {BUILDER_MODEL_PRESETS.map((preset) => (
+                      <option key={preset.value} value={preset.value}>
+                        {preset.label}
+                      </option>
+                    ))}
+                    <option value="__custom__">Custom OpenRouter Model ID…</option>
+                  </select>
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Custom Model ID (optional override)
+                  <input
+                    value={builderModel}
+                    onChange={(e) => setBuilderModel(e.target.value)}
+                    placeholder="e.g. google/gemini-2.5-flash"
+                    className="mt-1 w-full h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  />
+                </label>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-xs font-medium text-slate-600">
+                  Allowed Business Topics (comma-separated)
+                  <input
+                    value={allowedTopicsInput}
+                    onChange={(e) => setAllowedTopicsInput(e.target.value)}
+                    placeholder="e.g. displays, batteries, repair machines"
+                    className="mt-1 w-full h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Blocked Topics (comma-separated)
+                  <input
+                    value={blockedTopicsInput}
+                    onChange={(e) => setBlockedTopicsInput(e.target.value)}
+                    placeholder="e.g. politics, crypto, movies"
+                    className="mt-1 w-full h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  />
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy === 'guard'}
+                className="min-h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {busy === 'guard' ? 'Saving…' : 'Save AI & Guardrail Settings'}
+              </button>
+            </form>
+          </section>
+
+          <section className="rounded-xl border bg-white p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-semibold text-slate-900">Connected Website (POS / ERP)</h2>
+                <p className="text-xs text-slate-500">
+                  Custom-plan integration only. Enable this to show the Connected Website card on this client&apos;s Settings page.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={websiteEnabled}
+                  onChange={(e) => setWebsiteEnabled(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <span>Show in client Settings</span>
+              </label>
+            </div>
+            <form onSubmit={saveWebsiteConnection} className="grid gap-3 sm:grid-cols-3">
+              <label className="block text-xs font-medium text-slate-600">
+                Website API URL
+                <input
+                  type="url"
+                  value={websiteUrl}
+                  onChange={(e) => setWebsiteUrl(e.target.value)}
+                  placeholder="https://api.your-erp.com"
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                />
+              </label>
+              <label className="block text-xs font-medium text-slate-600">
+                Username
+                <input
+                  type="text"
+                  value={websiteUsername}
+                  onChange={(e) => setWebsiteUsername(e.target.value)}
+                  placeholder="Website username"
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                />
+              </label>
+              <label className="block text-xs font-medium text-slate-600">
+                Password
+                <input
+                  type="password"
+                  value={websitePassword}
+                  onChange={(e) => setWebsitePassword(e.target.value)}
+                  placeholder={client.website_connection?.has_password ? 'Saved (leave blank to keep)' : 'Enter password'}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                />
+              </label>
+              <div className="sm:col-span-3 flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-500">
+                  {client.website_connection?.last_connected_at
+                    ? `Last connected: ${new Date(client.website_connection.last_connected_at).toLocaleString()}`
+                    : 'Not auto-connected yet'}
+                </span>
+                <button
+                  type="submit"
+                  disabled={busy === 'website'}
+                  className="min-h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  {busy === 'website' ? 'Saving…' : 'Save Website Settings'}
+                </button>
+              </div>
+            </form>
+          </section>
+
           <section className="rounded-xl border bg-white p-5">
             <h2 className="font-semibold text-slate-900">Agents</h2>
             <ul className="mt-3 space-y-2 text-sm">

@@ -1,7 +1,7 @@
 """Parent console: every customer workspace, separate from any one of them."""
 
 from datetime import datetime, timedelta
-from typing import Dict
+from typing import Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
@@ -70,6 +70,58 @@ class TrustedChange(BaseModel):
 class MessageLimitsChange(BaseModel):
     included_messages_per_month: int
     additional_messages_per_month: int
+
+
+VALID_GUARD_MODES = {"fast_hybrid", "strict_inline_llm", "monitor_only"}
+
+
+class GuardSettingsChange(BaseModel):
+    parent_guard_mode: Optional[str] = None
+    builder_model: Optional[str] = None
+    allowed_topics: Optional[List[str]] = None
+    blocked_topics: Optional[List[str]] = None
+    auto_reply_enabled: Optional[bool] = None
+    auto_morning_stock_enabled: Optional[bool] = None
+    allowed_auto_events: Optional[List[str]] = None
+
+
+class WebsiteConnectionAdminUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    website_url: Optional[str] = None
+    username: Optional[str] = None
+    password: Optional[str] = None
+
+
+def _guard_settings_payload(ctx: dict) -> dict:
+    guard_mode = str(ctx.get("parent_guard_mode") or "fast_hybrid").lower()
+    if guard_mode not in VALID_GUARD_MODES:
+        guard_mode = "fast_hybrid"
+    return {
+        "parent_guard_mode": guard_mode,
+        "builder_model": str(ctx.get("builder_model") or ""),
+        "allowed_topics": [str(t) for t in (ctx.get("allowed_topics") or []) if str(t).strip()],
+        "blocked_topics": [str(t) for t in (ctx.get("blocked_topics") or []) if str(t).strip()],
+        "auto_reply_enabled": bool(ctx.get("auto_reply_enabled", True)),
+        "auto_morning_stock_enabled": bool(ctx.get("auto_morning_stock_enabled", True)),
+        "allowed_auto_events": [str(e) for e in (ctx.get("allowed_auto_events") or []) if str(e).strip()],
+    }
+
+
+def _website_connection_summary(tenant: Tenant, ctx: dict) -> dict:
+    cfg = dict(ctx.get("website_connection") or {})
+    enabled = (
+        bool(ctx["website_connection_enabled"])
+        if "website_connection_enabled" in ctx
+        else bool(cfg or tenant.slug == "manish-traders")
+    )
+    return {
+        "enabled": enabled,
+        "configured": bool(cfg.get("website_url") and cfg.get("username") and cfg.get("password")),
+        "website_url": str(cfg.get("website_url") or ""),
+        "username": str(cfg.get("username") or ""),
+        "has_password": bool(cfg.get("password")),
+        "last_connected_at": cfg.get("last_connected_at"),
+    }
 
 
 def _enum_value(value) -> str:
@@ -452,6 +504,10 @@ async def client_detail(
         select(func.count()).select_from(Message).where(Message.tenant_id == tenant.id)
     )).scalar_one())
     row = _client_row(tenant, team, workflows, conversations, messages)
+    ctx = dict(tenant.context or {})
+    row["billing_mode"] = str(ctx.get("billing_mode") or "standard")
+    row["guard_settings"] = _guard_settings_payload(ctx)
+    row["website_connection"] = _website_connection_summary(tenant, ctx)
     row["agents"] = public_agents(tenant.context)
     from src.api.analytics_routes import build_client_dispatch_summary
     row["dispatch_summary"] = await build_client_dispatch_summary(db, tenant.id)
@@ -538,6 +594,75 @@ async def change_client_message_limits(
         "id": str(tenant.id),
         **message_limits_for_tenant(tenant),
     }
+
+
+@router.post("/clients/{tenant_id}/guard-settings")
+async def update_client_guard_settings(
+    tenant_id: UUID,
+    request: GuardSettingsChange,
+    admin: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _load_client(db, tenant_id)
+    ctx = dict(tenant.context or {})
+    if request.parent_guard_mode is not None:
+        mode = request.parent_guard_mode.strip().lower()
+        if mode not in VALID_GUARD_MODES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"parent_guard_mode must be one of: {', '.join(sorted(VALID_GUARD_MODES))}",
+            )
+        ctx["parent_guard_mode"] = mode
+    if request.builder_model is not None:
+        ctx["builder_model"] = request.builder_model.strip()[:120]
+    if request.allowed_topics is not None:
+        ctx["allowed_topics"] = [t.strip()[:80] for t in request.allowed_topics if isinstance(t, str) and t.strip()][:50]
+    if request.blocked_topics is not None:
+        ctx["blocked_topics"] = [t.strip()[:80] for t in request.blocked_topics if isinstance(t, str) and t.strip()][:50]
+    if request.auto_reply_enabled is not None:
+        ctx["auto_reply_enabled"] = bool(request.auto_reply_enabled)
+    if request.auto_morning_stock_enabled is not None:
+        ctx["auto_morning_stock_enabled"] = bool(request.auto_morning_stock_enabled)
+    if request.allowed_auto_events is not None:
+        ctx["allowed_auto_events"] = [
+            e.strip().lower()[:64] for e in request.allowed_auto_events if isinstance(e, str) and e.strip()
+        ][:20]
+    ctx["guard_settings_updated_by"] = admin["email"]
+    ctx["guard_settings_updated_at"] = datetime.utcnow().isoformat()
+    tenant.context = ctx
+    flag_modified(tenant, "context")
+    await db.commit()
+    await db.refresh(tenant)
+    return {"id": str(tenant.id), "guard_settings": _guard_settings_payload(dict(tenant.context or {}))}
+
+
+@router.post("/clients/{tenant_id}/website-connection")
+async def update_client_website_connection(
+    tenant_id: UUID,
+    request: WebsiteConnectionAdminUpdate,
+    admin: Dict = Depends(get_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _load_client(db, tenant_id)
+    ctx = dict(tenant.context or {})
+    if request.enabled is not None:
+        ctx["website_connection_enabled"] = bool(request.enabled)
+    cfg = dict(ctx.get("website_connection") or {})
+    if request.website_url is not None:
+        cfg["website_url"] = request.website_url.strip().rstrip("/")
+    if request.username is not None:
+        cfg["username"] = request.username.strip()
+    if request.password:
+        cfg["password"] = request.password
+    if cfg.get("website_url") or cfg.get("username") or cfg.get("password"):
+        ctx["website_connection"] = cfg
+    ctx["website_connection_updated_by"] = admin["email"]
+    ctx["website_connection_updated_at"] = datetime.utcnow().isoformat()
+    tenant.context = ctx
+    flag_modified(tenant, "context")
+    await db.commit()
+    await db.refresh(tenant)
+    return {"id": str(tenant.id), "website_connection": _website_connection_summary(tenant, dict(tenant.context or {}))}
 
 
 @router.post("/clients/{tenant_id}/enter")
