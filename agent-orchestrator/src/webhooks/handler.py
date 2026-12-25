@@ -4,11 +4,13 @@ Webhook handler for incoming WhatsApp messages
 
 import logging
 import json
+import re
 from fastapi import APIRouter, Request, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any
 from prometheus_client import Counter
 
+from src.config.settings import settings
 from src.webhooks.verification import verify_webhook_signature
 from src.services.queue_service import queue_message
 
@@ -74,7 +76,22 @@ async def handle_webhook(
         
         if payload.event == "message" and payload.data:
             message = payload.data
-            
+            msg_text = (message.body or message.caption or "").strip()
+
+            # Do not persist/process inbound OTP verification messages on the platform OTP session
+            if (
+                settings.OPENWA_OTP_SESSION_ID
+                and (message.sessionId == settings.OPENWA_OTP_SESSION_ID or payload.session == settings.OPENWA_OTP_SESSION_ID)
+                and (
+                    "verify my intraflow account" in msg_text.lower()
+                    or re.match(r"^(hi|hello|hey|verify|start)$", msg_text.lower())
+                )
+            ):
+                return {
+                    "status": "ignored",
+                    "message": "Verification message handled ephemerally without storing chat",
+                }
+
             if message.type == "chat" or message.type == "text":
                 await queue_message({
                     "message_id": message.id,
