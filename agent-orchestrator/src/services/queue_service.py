@@ -1279,13 +1279,14 @@ async def send_expiring_conversation_reminders(
                 except Exception as exc:
                     logger.warning("Expiry reminder Meta send failed for %s: %s", phone, exc)
 
+                from src.config.settings import settings as app_settings
                 session.add(
                     Message(
                         tenant_id=tenant.id,
                         conversation_id=conv.id,
                         message_id=f"exp-{uuid.uuid4()}",
                         direction="outbound",
-                        content=text,
+                        content=text if app_settings.STORE_WHATSAPP_CHATS else "[Expiry reminder receipt]",
                         extra_metadata={"buttons": [{"label": o, "type": "reply"} for o in opts], "expiry_reminder": True},
                     )
                 )

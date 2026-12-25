@@ -12,6 +12,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.jwt import get_current_user
+from src.config.settings import settings as app_settings
 from src.database.connection import get_db
 from src.database.models import Tenant, WhatsAppSession
 from src.services.openwa_client import OpenWAClient
@@ -806,7 +807,11 @@ async def send_whatsapp_template(
         delivery_error = str(exc)
         logger.warning("Meta template send failed: %s", exc)
 
-    rendered = request.preview_text.strip() or f"[Template: {request.template_name}]"
+    rendered = (
+        (request.preview_text.strip() or f"[Template: {request.template_name}]")
+        if app_settings.STORE_WHATSAPP_CHATS
+        else f"[Template receipt: {request.template_name}]"
+    )
     saved_message = None
     if conversation is not None:
         msg = Message(
@@ -816,7 +821,11 @@ async def send_whatsapp_template(
             direction="outbound",
             content=rendered,
             message_type="template",
-            extra_metadata={"template_name": request.template_name, "body_params": request.body_params},
+            extra_metadata=(
+                {"template_name": request.template_name, "body_params": request.body_params}
+                if app_settings.STORE_WHATSAPP_CHATS
+                else {"template_name": request.template_name, "receipt_only": True}
+            ),
         )
         conversation.message_count = (conversation.message_count or 0) + 1
         db.add(msg)
@@ -1330,7 +1339,7 @@ async def dispatch_whatsapp_group_event(
             conversation_id=conv.id,
             message_id=f"grp-{uuid.uuid4()}",
             direction="outbound",
-            content=request.message,
+            content=request.message if app_settings.STORE_WHATSAPP_CHATS else "",
             message_type=msg_type,
             extra_metadata={
                 "event_type": request.event_type,
@@ -1343,6 +1352,7 @@ async def dispatch_whatsapp_group_event(
                 "status": delivery_status,
                 "openwa_note": str(provider_resp.get("openwa_note") or ""),
                 "error": "; ".join(str(e) for e in (provider_resp.get("errors") or [])),
+                **({"receipt_only": True} if not app_settings.STORE_WHATSAPP_CHATS else {}),
             },
         )
     )
