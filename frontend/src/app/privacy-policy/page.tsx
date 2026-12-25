@@ -5,6 +5,12 @@ export const metadata: Metadata = {
   title: 'Privacy Policy',
   description: 'How IntraFlow collects, processes, and protects WhatsApp Business and workspace data.',
   alternates: { canonical: '/privacy-policy' },
+  openGraph: {
+    title: 'Privacy Policy | IntraFlow',
+    description: 'How IntraFlow collects, processes, and protects WhatsApp Business and workspace data.',
+    url: 'https://intraflow.in/privacy-policy',
+  },
+  robots: { index: true, follow: true },
 }
 
 export default function PrivacyPolicyPage() {

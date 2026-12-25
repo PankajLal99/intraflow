@@ -5,6 +5,12 @@ export const metadata: Metadata = {
   title: 'Terms & Conditions',
   description: 'Terms of service governing the use of the IntraFlow WhatsApp automation platform.',
   alternates: { canonical: '/terms' },
+  openGraph: {
+    title: 'Terms & Conditions | IntraFlow',
+    description: 'Terms of service governing the use of the IntraFlow WhatsApp automation platform.',
+    url: 'https://intraflow.in/terms',
+  },
+  robots: { index: true, follow: true },
 }
 
 export default function TermsPage() {

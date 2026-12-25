@@ -48,17 +48,33 @@ export const metadata: Metadata = {
     locale: 'en_IN',
     url: 'https://intraflow.in',
     siteName: 'IntraFlow',
-    title: 'Free OpenWA WhatsApp Automation During Launch',
+    title: 'OpenWA WhatsApp Automation + ChatGPT & Gemini MCP | IntraFlow',
     description:
       'Pair WhatsApp with OpenWA, build and test AI workflows, then monitor every reply and delivery from one workspace.',
-    images: [{ url: '/icon.svg', width: 512, height: 512, alt: 'IntraFlow OpenWA WhatsApp automation' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Affordable OpenWA WhatsApp Automation',
+    title: 'OpenWA WhatsApp Automation + ChatGPT & Gemini MCP | IntraFlow',
     description:
       'OpenWA pairing, plain-English WhatsApp workflows, live branch testing, and free launch access.',
   },
+}
+
+const organizationSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  name: 'IntraFlow',
+  legalName: 'Intra Techno Solutions Private Limited',
+  url: 'https://intraflow.in',
+  email: 'info@intratechnosolutions.com',
+  logo: 'https://intraflow.in/icon.svg',
+}
+
+const websiteSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  name: 'IntraFlow',
+  url: 'https://intraflow.in',
 }
 
 export default function RootLayout({
@@ -68,7 +84,17 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className={inter.className}>{children}</body>
+      <body className={inter.className}>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationSchema) }}
+        />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}
+        />
+        {children}
+      </body>
     </html>
   )
 }

@@ -52,6 +52,8 @@ loki-data/
 tmp/
 temp/
 *.tmp
+test-results/
+playwright-report/
 
 # OS
 Thumbs.db

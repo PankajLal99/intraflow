@@ -1,23 +1,33 @@
 # IntraFlow
 
-> OpenWA WhatsApp automation with ChatGPT & Gemini MCP OAuth integration.
+> OpenWA WhatsApp automation with ChatGPT & Gemini OAuth 2.1 PKCE MCP integration.
 
-Primary product: IntraFlow pairs a business WhatsApp account through OpenWA, then lets teams build, test, and activate visual AI workflows with plain-English Yes/No rules. Registered users can also connect ChatGPT or Gemini to IntraFlow via OAuth 2.1 PKCE MCP (`https://mcp.intraflow.in/mcp`) to create and test OpenWA workflows automatically.
+Primary product: IntraFlow pairs an existing business WhatsApp account through OpenWA (Linked Devices), then lets teams build, test, and activate visual AI workflows with plain-English Yes/No rules, business guardrails, and step-by-step execution traces. Registered users can connect ChatGPT or Gemini via OAuth 2.1 PKCE MCP (`https://mcp.intraflow.in/mcp`) to draft and test OpenWA workflows safely before activation.
+
+For the complete AI onboarding & MCP tool reference, read:
+- https://intraflow.in/llms-full.txt
 
 Key public pages:
 - https://intraflow.in/
 - https://intraflow.in/demo
 - https://intraflow.in/tutorial
 - https://intraflow.in/openwa-whatsapp-automation
+- https://intraflow.in/dental-clinic-whatsapp-automation
 - https://intraflow.in/whatsapp-automation-pricing-india
+- https://intraflow.in/privacy-policy
+- https://intraflow.in/data-policy
+- https://intraflow.in/terms
+- https://intraflow.in/security
 
 MCP & OAuth 2.1:
 - MCP Server URL: https://mcp.intraflow.in/mcp
-- OAuth Authorization: https://intraflow.in/oauth/authorize (requires registered IntraFlow user; emails should match or user signs in with IntraFlow login ID & password; PKCE S256 protected)
+- OAuth Protected Resource: https://mcp.intraflow.in/.well-known/oauth-protected-resource
+- OAuth Authorization Server: https://mcp.intraflow.in/.well-known/oauth-authorization-server
+- OAuth Authorization UI: https://intraflow.in/oauth/authorize (requires registered IntraFlow user; PKCE S256 protected)
 
-Pricing:
-- Starter: INR 999/month, 5,000 included message/AI units, 2 workflows (Free during launch)
-- Professional: INR 3,999/month, 50,000 included units, unlimited workflows
-- Overage: INR 0.30 per OpenWA message or AI run
+Pricing (Launch Period):
+- Starter: ₹0/month during launch (listed ₹999/month), 50 included live messages + 100 extra messages/month, 2 active or draft workflows
+- Professional: ₹0/month during launch (listed ₹3,999/month), 50 included live messages + 100 extra messages/month, unlimited workflows
+- Test & simulator runs do not count against live message allowances.
 
 Contact: info@intratechnosolutions.com

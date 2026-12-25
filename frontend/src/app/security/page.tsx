@@ -5,6 +5,12 @@ export const metadata: Metadata = {
   title: 'Security',
   description: 'Security architecture, Parent Agent guardrails, and transport encryption on IntraFlow.',
   alternates: { canonical: '/security' },
+  openGraph: {
+    title: 'Security | IntraFlow',
+    description: 'Security architecture, Parent Agent guardrails, and transport encryption on IntraFlow.',
+    url: 'https://intraflow.in/security',
+  },
+  robots: { index: true, follow: true },
 }
 
 export default function SecurityPage() {

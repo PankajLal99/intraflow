@@ -5,6 +5,12 @@ export const metadata: Metadata = {
   title: 'Data Policy & Deletion',
   description: 'IntraFlow data isolation, retention, OpenWA WhatsApp data handling, and deletion instructions.',
   alternates: { canonical: '/data-policy' },
+  openGraph: {
+    title: 'Data Policy & Deletion | IntraFlow',
+    description: 'IntraFlow multi-tenant data isolation, retention, and deletion instructions.',
+    url: 'https://intraflow.in/data-policy',
+  },
+  robots: { index: true, follow: true },
 }
 
 export default function DataPolicyPage() {

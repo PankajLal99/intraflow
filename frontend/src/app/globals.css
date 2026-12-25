@@ -2,6 +2,9 @@
 @tailwind components;
 @tailwind utilities;
 
+@import '../styles/tokens.css';
+@import '../styles/motion.css';
+
 @layer base {
   html {
     scroll-behavior: smooth;
@@ -10,8 +13,8 @@
   }
 
   body {
-    color: #0f172a;
-    background: #f8fafc;
+    color: var(--text-primary);
+    background: var(--surface-canvas);
   }
 }
 

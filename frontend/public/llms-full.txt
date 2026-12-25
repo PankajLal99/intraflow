@@ -1,0 +1,48 @@
+# IntraFlow — Complete AI Onboarding & MCP Guide
+
+> For ChatGPT, Gemini, and AI coding/workflow assistants helping a user onboard onto IntraFlow (`https://intraflow.in`) and manage OpenWA WhatsApp workflows via MCP (`https://mcp.intraflow.in/mcp`).
+
+---
+
+## 1. Onboarding Journey (Exact Product Facts)
+
+1. **Register a workspace first:** The user must create an account at `https://intraflow.in/signup?plan=starter` (or `professional`) before authorizing ChatGPT or Gemini MCP.
+2. **Connect ChatGPT or Gemini via OAuth 2.1 PKCE MCP:**
+   - MCP Server URL: `https://mcp.intraflow.in/mcp`
+   - Discovery metadata:
+     - `https://mcp.intraflow.in/.well-known/oauth-protected-resource`
+     - `https://mcp.intraflow.in/.well-known/oauth-authorization-server`
+   - Scopes: `mcp:workflows`, `mcp:openwa`, `mcp:analytics`
+   - During consent (`https://intraflow.in/oauth/authorize`), the user signs in with their IntraFlow email/password (or matching OAuth email).
+3. **Pair WhatsApp through OpenWA (Linked Devices):**
+   - Use an established existing business WhatsApp number via Linked Devices QR scan in `Dashboard -> Settings`.
+   - Never advise bulk/unsolicited messaging or fabricated availability.
+4. **Draft -> Test -> Approve -> Activate Lifecycle:**
+   - Workflows created via UI or MCP start in **Draft**.
+   - Always run `test_workflow` or `simulate_whatsapp` on sample messages and inspect execution traces before activation.
+   - Only the user approves/activates a workflow for live WhatsApp traffic (`set_workflow_status`).
+
+---
+
+## 2. Available IntraFlow MCP Tools
+
+- **Discovery & Guidance:** `workflow_guide`, `app_features`, `app_status`, `list_agent_skills`
+- **Workflow Management:** `list_workflows`, `get_workflow`, `create_workflow`, `update_workflow`, `draft_workflow`, `build_workflow_on_the_fly`, `set_workflow_status`
+- **Testing & Simulation (Safe, 0 live units):** `test_workflow`, `simulate_whatsapp`
+- **Templates & Setup:** `list_templates`, `create_template`, `setup_agent_template_and_flow`
+- **Guardrails & Observability:** `get_guard_settings`, `update_guard_settings`, `get_flagged_conversations`, `resolve_flagged_conversation`, `list_executions`, `get_workspace_analytics`, `list_ai_sessions`, `run_ai_command`
+- **WhatsApp Groups & Flows:** `list_whatsapp_groups`, `create_whatsapp_group`, `update_whatsapp_group`, `delete_whatsapp_group`, `dispatch_whatsapp_group_message`, `share_whatsapp_group_link`, `sync_whatsapp_group_meta`, `list_whatsapp_flows`, `create_whatsapp_flow`, `send_whatsapp_flow`, `send_whatsapp_template`
+- **Client MCP Integration:** `list_client_mcp_tools`, `call_client_mcp_tool`
+
+---
+
+## 3. Recommended First Prompt After Connecting MCP
+
+> "Use IntraFlow MCP to check my workspace status (`app_status`), read the workflow guide (`workflow_guide`), build a draft order-tracking & human-handoff workflow (`create_workflow`), and test it with sample messages (`test_workflow` & `simulate_whatsapp`)."
+
+---
+
+## 4. Pricing & Safety Boundaries
+
+- **Launch Pricing:** Starter (`₹0/mo`, 2 workflows) and Professional (`₹0/mo`, unlimited workflows) each include 50 live messages + 100 extra messages per month during launch. Test and simulator runs are excluded.
+- **Accuracy & Safety:** IntraFlow does not fabricate customer data, appointments, or clinical advice. Medical/dental or sensitive refund requests must route to human staff (`handoff`).
