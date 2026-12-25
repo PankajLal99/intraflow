@@ -24,9 +24,8 @@ const BUILDER_STEPS: BuilderStep[] = [
   {
     id: 'trigger',
     badge: '01 · Trigger',
-    title: 'An incoming WhatsApp message enters the workflow',
-    description:
-      'IntraFlow receives the message from your paired OpenWA Linked Device session and binds it to the isolated tenant workspace.',
+    title: 'WhatsApp message enters the flow',
+    description: 'Received on your paired OpenWA session inside an isolated workspace.',
     nodeLabel: 'OpenWA Trigger',
     nodeDetail: 'On message · main-session',
     icon: MessageSquare,
@@ -34,9 +33,8 @@ const BUILDER_STEPS: BuilderStep[] = [
   {
     id: 'guard',
     badge: '02 · Guardrails',
-    title: 'Business context and blocked keywords are checked first',
-    description:
-      'Before any reply or tool runs, the Parent Guard checks workspace scope, blocked keywords, and rate limits.',
+    title: 'Guardrails check context first',
+    description: 'Parent Guard checks business scope, blocked keywords, and rate limits.',
     nodeLabel: 'Business Guardrail',
     nodeDetail: 'Scope verified · no blocked terms',
     icon: ShieldCheck,
@@ -44,9 +42,8 @@ const BUILDER_STEPS: BuilderStep[] = [
   {
     id: 'router',
     badge: '03 · Decision',
-    title: 'Yes and No branches route by intent or regex',
-    description:
-      'Describe routing conditions in plain English or exact patterns. The selected branch highlights; the fallback path stays visible.',
+    title: 'Yes/No branches route by intent',
+    description: 'Plain-English or regex rules highlight the active path and keep fallback visible.',
     nodeLabel: 'Condition Router',
     nodeDetail: 'Order inquiry? → YES branch',
     icon: GitBranch,
@@ -54,9 +51,8 @@ const BUILDER_STEPS: BuilderStep[] = [
   {
     id: 'mcp',
     badge: '04 · MCP / Action',
-    title: 'Call an MCP tool or external API when needed',
-    description:
-      'Fetch live order status or create a draft record using short-lived, tenant-scoped tokens.',
+    title: 'MCP tool fetches live data',
+    description: 'Calls external APIs or MCP tools with short-lived, tenant-scoped tokens.',
     nodeLabel: 'MCP Tool: lookup_order',
     nodeDetail: 'Returned ORD-4821 · Packed',
     icon: PlugZap,
@@ -64,9 +60,8 @@ const BUILDER_STEPS: BuilderStep[] = [
   {
     id: 'handoff',
     badge: '05 · Human Handoff',
-    title: 'Escalate edge cases to a person cleanly',
-    description:
-      'If a customer asks for a refund or a human specialist, the No/Handoff branch pauses automation and alerts your team.',
+    title: 'Staff steps in on edge cases',
+    description: 'Refunds or sensitive requests pause automation and alert your team.',
     nodeLabel: 'Human Handoff Ready',
     nodeDetail: 'Bot paused · operator notified',
     icon: UserCheck,

@@ -144,13 +144,13 @@ export default function HomePage() {
                   </span>
                 </div>
 
-                <h1 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-5xl lg:text-[3.25rem] lg:leading-[1.08]">
-                  Turn WhatsApp conversations into workflows you can{' '}
+                <h1 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-5xl lg:text-[3.35rem] lg:leading-[1.06]">
+                  WhatsApp workflows you can{' '}
                   <span className="text-emerald-400">see, test, and control.</span>
                 </h1>
 
-                <p className="mx-auto mt-3.5 max-w-2xl text-base leading-relaxed text-slate-300">
-                  Pair your business WhatsApp with OpenWA, connect ChatGPT or Gemini via OAuth MCP after registration, test every Yes/No branch on sample messages, and inspect every execution trace before going live.
+                <p className="mx-auto mt-3 max-w-xl text-base leading-relaxed text-slate-300">
+                  Pair WhatsApp via OpenWA, build with ChatGPT or Gemini MCP, and test every branch before going live.
                 </p>
 
                 <div className="mt-4 flex justify-center">
@@ -253,7 +253,7 @@ export default function HomePage() {
                 03 · Visual workflow builder
               </p>
               <h2 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">
-                Watch how one message moves from trigger to verified reply.
+                From message to verified reply in 5 steps.
               </h2>
             </div>
             <WorkflowRoutingStory />
@@ -276,10 +276,10 @@ export default function HomePage() {
                   Real-life workflow presentation
                 </span>
                 <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-                  See a Dental Clinic run bookings, reminders &amp; staff hand-offs on WhatsApp.
+                  Real example: Dental clinic bookings on WhatsApp.
                 </h2>
                 <p className="text-sm leading-relaxed text-slate-300 sm:text-base">
-                  Walk through a complete 7-stage patient journey—from “Can I book a cleaning?” to clinic-calendar slot confirmation, visit check-in, and approved follow-up—without pretending to be an AI doctor.
+                  Slots, reminders, check-in, and staff hand-offs—without pretending to be an AI doctor.
                 </p>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row lg:col-span-5 lg:justify-end">
@@ -309,7 +309,7 @@ export default function HomePage() {
                 Observability &amp; safety
               </p>
               <h2 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">
-                Draft, test, approve—then monitor every conversation.
+                Test in draft. Monitor live.
               </h2>
             </div>
             <TestAndInboxScene />
@@ -323,7 +323,7 @@ export default function HomePage() {
                   OpenWA onboarding
                 </p>
                 <h2 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">
-                  Three steps from blank workspace to live replies
+                  Live in three steps.
                 </h2>
               </div>
               <div className="flex flex-wrap gap-4">
@@ -348,19 +348,19 @@ export default function HomePage() {
                   step: '01',
                   icon: MessageSquare,
                   title: 'Pair an existing WhatsApp',
-                  body: 'Scan an OpenWA QR code from WhatsApp Linked Devices using your established business number.',
+                  body: 'Scan an OpenWA QR from Linked Devices with your business number.',
                 },
                 {
                   step: '02',
                   icon: Workflow,
                   title: 'Build and test branches',
-                  body: 'Draft rules in the visual builder or via ChatGPT/Gemini MCP, then run sample messages safely.',
+                  body: 'Draft flows visually or via ChatGPT/Gemini MCP, then test safely.',
                 },
                 {
                   step: '03',
                   icon: ShieldCheck,
                   title: 'Approve and monitor',
-                  body: 'Activate only after the trace passes, then track deliveries, unread chats, and handoffs.',
+                  body: 'Activate after tests pass and inspect every reply and trace.',
                 },
               ].map((item) => {
                 const Icon = item.icon
@@ -390,10 +390,10 @@ export default function HomePage() {
                 Launch pricing
               </p>
               <h2 className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-                Choose the right workspace
+                Simple launch pricing.
               </h2>
-              <p className="mt-3 text-base text-slate-300">
-                Free during the launch period. Test and simulator runs do not count against your monthly live message allowance.
+              <p className="mt-2.5 text-base text-slate-300">
+                ₹0 during launch. Test and simulator runs never count.
               </p>
               <div className="mt-5 flex justify-center">
                 <LaunchCountdown />
@@ -435,10 +435,10 @@ export default function HomePage() {
                   Message → Workflow → Tested Reply
                 </p>
                 <h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-                  Pair one OpenWA session and test your first route today.
+                  Test your first WhatsApp route today.
                 </h2>
-                <p className="mt-3 text-base text-slate-300">
-                  Start free during launch, test every branch in draft mode, and stay in control of what goes live.
+                <p className="mt-2.5 text-base text-slate-300">
+                  Free during launch. You control what goes live.
                 </p>
               </div>
               <div className="flex w-full shrink-0 flex-col gap-3 sm:w-auto sm:flex-row">

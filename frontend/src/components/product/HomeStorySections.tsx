@@ -33,10 +33,10 @@ export function DecisionBranchScene() {
           01 · Message becomes a decision
         </p>
         <h2 className="text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">
-          Every incoming WhatsApp message routes through clear Yes and No branches.
+          Every message takes a clear Yes or No path.
         </h2>
         <p className="text-base leading-relaxed text-slate-600">
-          Describe conditions in plain English or regex. IntraFlow evaluates the rule, highlights the selected path, and keeps the fallback route visible so nothing happens in a black box.
+          Write rules in plain English or regex. See which branch runs—and why.
         </p>
         <div className="flex flex-wrap gap-2 pt-2" role="group" aria-label="Preview branch">
           <button
@@ -220,10 +220,10 @@ export function GuardrailsScene() {
           02 · Business context &amp; guardrails
         </p>
         <h2 className="text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">
-          Explicit product controls—not blind AI auto-replies.
+          Guardrails before every reply.
         </h2>
         <p className="text-base leading-relaxed text-slate-600">
-          Define your business context, blocked keywords, and human-handoff triggers in one place. Test how the Parent Guard evaluates messages before a workflow sends anything.
+          Block risky keywords, stay in business scope, and escalate edge cases to staff.
         </p>
         <div className="flex flex-wrap gap-2 pt-1" role="group" aria-label="Test guardrail cases">
           {GUARDRAIL_TESTS.map((item, idx) => (
@@ -274,24 +274,24 @@ export function McpOAuthScene() {
         </div>
 
         <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-          Connect ChatGPT or Gemini after registering your workspace.
+          Build &amp; test from ChatGPT or Gemini.
         </h2>
         <p className="text-base leading-relaxed text-slate-300">
-          Only registered IntraFlow users can authorize AI connectors. Complete OAuth 2.1 PKCE consent, let your assistant draft and test workflows, and keep final activation in your hands.
+          Register first, connect via OAuth 2.1 PKCE, and keep activation in your control.
         </p>
 
         <ol className="space-y-2.5 text-sm text-slate-200">
           <li className="flex items-start gap-2.5">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-            <span><strong>1. Register first:</strong> Create your IntraFlow workspace before connecting MCP.</span>
+            <span><strong>1. Register first:</strong> Create your workspace before connecting MCP.</span>
           </li>
           <li className="flex items-start gap-2.5">
             <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-            <span><strong>2. OAuth 2.1 PKCE consent:</strong> Authorize using a matching email or your IntraFlow login credentials.</span>
+            <span><strong>2. OAuth 2.1 PKCE:</strong> Authorize with your matching email or IntraFlow login.</span>
           </li>
           <li className="flex items-start gap-2.5">
             <Play className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-            <span><strong>3. Draft, test, then approve:</strong> Assistants save drafts and run tests; you decide when a workflow goes live.</span>
+            <span><strong>3. Draft → Test → Approve:</strong> Assistants test safely; you activate live flows.</span>
           </li>
         </ol>
 
