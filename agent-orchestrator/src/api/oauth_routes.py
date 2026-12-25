@@ -56,6 +56,7 @@ TRUSTED_REDIRECT_HOSTS = {
     "makersuite.google.com",
     "oauth-redirect.googleusercontent.com",
     "oauth-redirect-sandbox.googleusercontent.com",
+    "oauth-redirect-test.googleusercontent.com",
     "claude.ai",
     "vscode.dev",
     "intraflow.in",
