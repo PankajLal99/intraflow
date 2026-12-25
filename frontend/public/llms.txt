@@ -1,8 +1,8 @@
 # IntraFlow
 
-> Affordable OpenWA WhatsApp automation for paired business WhatsApp accounts.
+> OpenWA WhatsApp automation with ChatGPT & Gemini MCP OAuth integration.
 
-Primary product: IntraFlow pairs a WhatsApp account through OpenWA, then lets teams build, test, and activate visual workflows with plain-English Yes/No rules.
+Primary product: IntraFlow pairs a business WhatsApp account through OpenWA, then lets teams build, test, and activate visual AI workflows with plain-English Yes/No rules. Registered users can also connect ChatGPT or Gemini to IntraFlow via OAuth 2.1 PKCE MCP (`https://mcp.intraflow.in/mcp`) to create and test OpenWA workflows automatically.
 
 Key public pages:
 - https://intraflow.in/
@@ -11,8 +11,12 @@ Key public pages:
 - https://intraflow.in/openwa-whatsapp-automation
 - https://intraflow.in/whatsapp-automation-pricing-india
 
+MCP & OAuth 2.1:
+- MCP Server URL: https://mcp.intraflow.in/mcp
+- OAuth Authorization: https://intraflow.in/oauth/authorize (requires registered IntraFlow user; emails should match or user signs in with IntraFlow login ID & password; PKCE S256 protected)
+
 Pricing:
-- Starter: INR 999/month, 5,000 included message/AI units, 2 workflows
+- Starter: INR 999/month, 5,000 included message/AI units, 2 workflows (Free during launch)
 - Professional: INR 3,999/month, 50,000 included units, unlimited workflows
 - Overage: INR 0.30 per OpenWA message or AI run
 

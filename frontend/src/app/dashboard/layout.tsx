@@ -181,19 +181,23 @@ export default function DashboardLayout({
 
           {/* User Profile */}
           <div className="border-t p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center">
-                <div className="h-10 w-10 rounded-full bg-blue-600 flex items-center justify-center text-white font-semibold">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center min-w-0 flex-1">
+                <div className="h-10 w-10 shrink-0 rounded-full bg-blue-600 flex items-center justify-center text-white font-semibold">
                   {user?.full_name?.[0] || 'U'}
                 </div>
-                <div className="ml-3 min-w-0">
-                  <p className="text-sm font-medium text-gray-900 truncate">{user?.full_name}</p>
-                  <p className="text-xs text-gray-500 truncate">{user?.email}</p>
+                <div className="ml-3 min-w-0 flex-1">
+                  <p className="text-sm font-medium text-gray-900 truncate" title={user?.full_name || ''}>
+                    {user?.full_name}
+                  </p>
+                  <p className="text-xs text-gray-500 truncate" title={user?.email || ''}>
+                    {user?.email}
+                  </p>
                 </div>
               </div>
               <button
                 onClick={handleLogout}
-                className="p-2 text-gray-400 hover:text-red-600 transition"
+                className="shrink-0 p-2 text-gray-400 hover:text-red-600 transition"
                 title="Logout"
               >
                 <LogOut className="h-5 w-5" />

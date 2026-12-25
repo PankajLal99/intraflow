@@ -7,17 +7,21 @@ const inter = Inter({ subsets: ['latin'] })
 export const metadata: Metadata = {
   metadataBase: new URL('https://intraflow.in'),
   title: {
-    default: 'Affordable OpenWA WhatsApp Automation with AI Workflows | IntraFlow',
+    default: 'OpenWA WhatsApp Automation + ChatGPT & Gemini MCP Workflows | IntraFlow',
     template: '%s | IntraFlow',
   },
   description:
-    'Automate your paired WhatsApp account with OpenWA, plain-English AI workflows, live testing, and branch traces. Free during launch.',
+    'Automate your paired WhatsApp account with OpenWA, connect ChatGPT & Gemini via OAuth MCP to build AI workflows automatically, and test every branch before going live.',
   keywords: [
     'IntraFlow',
     'OpenWA WhatsApp automation',
+    'ChatGPT WhatsApp MCP',
+    'Gemini WhatsApp MCP',
+    'IntraFlow MCP OAuth',
+    'connect ChatGPT to WhatsApp',
+    'connect Gemini to WhatsApp',
     'WhatsApp workflow builder',
     'WhatsApp automation India',
-    'affordable WhatsApp automation',
     'WhatsApp AI workflow',
     'OpenWA automation software',
   ],

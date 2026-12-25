@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { 
   MessageSquare, Zap, Shield, BarChart3, Bot, 
   Workflow, CheckCircle2, ArrowRight,
-  Users, TrendingUp, Menu, X
+  Users, TrendingUp, Menu, X, Sparkles, Lock, PlugZap
 } from 'lucide-react'
 
 export default function LandingPage() {
@@ -15,7 +15,7 @@ export default function LandingPage() {
     name: 'IntraFlow',
     applicationCategory: 'BusinessApplication',
     operatingSystem: 'Web',
-    description: 'OpenWA WhatsApp automation with visual workflows, AI-assisted conditions, branch testing, and delivery traces.',
+    description: 'OpenWA WhatsApp automation with ChatGPT & Gemini MCP OAuth auto-connect, visual AI workflows, branch testing, and delivery traces.',
     url: 'https://intraflow.in',
     offers: {
       '@type': 'Offer',
@@ -71,6 +71,12 @@ export default function LandingPage() {
       title: 'QR to live messaging',
       description: 'Pair the business WhatsApp through OpenWA, test safely, and activate one workflow.',
       color: 'from-yellow-500 to-orange-500'
+    },
+    {
+      icon: PlugZap,
+      title: 'ChatGPT & Gemini MCP OAuth',
+      description: 'Connect ChatGPT or Gemini after registration with OAuth 2.1 PKCE to build and test OpenWA workflows automatically.',
+      color: 'from-emerald-500 to-teal-500'
     }
   ]
 
@@ -183,18 +189,18 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto text-center">
           <div className="inline-block mb-4">
             <span className="bg-blue-100 text-blue-600 px-4 py-2 rounded-full text-sm font-semibold">
-              OpenWA WhatsApp automation
+              OpenWA WhatsApp Automation · ChatGPT &amp; Gemini MCP Ready
             </span>
           </div>
           
           <h1 className="text-5xl md:text-7xl font-bold text-gray-900 mb-6 leading-tight">
             Pair WhatsApp.
-            <span className="bg-gradient-to-r from-emerald-500 via-blue-600 to-purple-600 bg-clip-text text-transparent"> Build the flow. </span>
-            See every step.
+            <span className="bg-gradient-to-r from-emerald-500 via-blue-600 to-purple-600 bg-clip-text text-transparent"> Build with ChatGPT &amp; Gemini. </span>
+            Go live safely.
           </h1>
           
           <p className="text-xl md:text-2xl text-gray-600 mb-8 max-w-3xl mx-auto">
-            Connect your business WhatsApp with OpenWA, turn plain-English rules into workflows, test every branch, and activate when the trace is correct.
+            Connect your business WhatsApp with OpenWA, link ChatGPT or Gemini via secure OAuth MCP after registration, build automated AI workflows, and test every branch before going live.
           </p>
 
           <div className="flex flex-col sm:flex-row gap-4 justify-center mb-12">
@@ -251,6 +257,76 @@ export default function LandingPage() {
                 <p className="text-gray-600">{feature.description}</p>
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ChatGPT & Gemini MCP OAuth Section */}
+      <section id="mcp-connect" className="py-20 bg-slate-950 text-white">
+        <div className="max-w-7xl mx-auto px-4">
+          <div className="grid lg:grid-cols-2 gap-12 items-center">
+            <div>
+              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                ChatGPT &amp; Gemini MCP Integration
+              </span>
+              <h2 className="mt-4 text-3xl md:text-5xl font-bold leading-tight">
+                Connect ChatGPT or Gemini to build OpenWA workflows automatically.
+              </h2>
+              <p className="mt-4 text-lg text-slate-300">
+                After registering your IntraFlow workspace, connect ChatGPT or Gemini in one click using our OAuth 2.1 PKCE-protected MCP server.
+              </p>
+              <div className="mt-6 space-y-3 text-sm text-slate-200">
+                <div className="flex items-start gap-2.5">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span><strong>Registration required:</strong> Only registered IntraFlow users can authorize AI connectors.</span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Lock className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span><strong>Safe OAuth 2.1 PKCE verification:</strong> Your ChatGPT / Gemini email should match your IntraFlow email, or sign in with your IntraFlow login ID &amp; password during consent.</span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Workflow className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span><strong>Full OpenWA &amp; AI Docs:</strong> ChatGPT and Gemini read live AI docs, create multi-turn menus, test branches, and inspect OpenWA sessions.</span>
+                </div>
+              </div>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <Link
+                  href="/signup?plan=starter"
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-6 py-3.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition"
+                >
+                  Register to Connect MCP
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+                <Link
+                  href="/demo"
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-6 py-3.5 text-sm font-semibold text-white hover:bg-white/10 transition"
+                >
+                  Try Interactive AI Builder Demo
+                </Link>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+                  OAuth MCP Server Link
+                </span>
+                <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  PKCE S256 Protected
+                </span>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-slate-900 p-3.5 font-mono text-sm text-emerald-300 break-all">
+                https://mcp.intraflow.in/mcp
+              </div>
+              <p className="text-xs text-slate-400">
+                Add this URL in ChatGPT Connectors or Gemini MCP. You will be redirected to <code className="text-slate-200">intraflow.in/oauth/authorize</code> where your registered email or IntraFlow login credentials complete authorization safely.
+              </p>
+              <div className="rounded-xl border border-white/10 bg-slate-900/70 p-4 space-y-2 text-xs font-mono text-slate-300">
+                <p className="text-slate-400"># Example prompt in ChatGPT or Gemini:</p>
+                <p className="text-white">&ldquo;Use IntraFlow MCP to check my OpenWA session, build an order-tracking &amp; support workflow, and test it.&rdquo;</p>
+              </div>
+            </div>
           </div>
         </div>
       </section>

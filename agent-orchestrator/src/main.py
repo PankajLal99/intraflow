@@ -26,6 +26,7 @@ from src.api import workflow_routes
 from src.api import whatsapp_routes
 from src.api import api_registry_routes
 from src.api import ai_command_routes
+from src.api import oauth_routes
 from src.webhooks import webhook_router
 from src.database import init_db, close_db
 from src.services.queue_service import start_worker, start_expiry_reminder_worker, close_redis
@@ -117,6 +118,7 @@ app.include_router(platform_routes.router, prefix="/api/v1")
 app.include_router(whatsapp_routes.router, prefix="/api/v1")
 app.include_router(api_registry_routes.router, prefix="/api/v1")
 app.include_router(ai_command_routes.router, prefix="/api/v1/ai", tags=["ai-command"])
+app.include_router(oauth_routes.router, prefix="/api/v1")
 app.include_router(routes.router)
 
 metrics_app = make_asgi_app()
