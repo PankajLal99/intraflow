@@ -4,6 +4,7 @@ import { SiteHeader } from '@/components/layout/SiteHeader'
 import { SiteFooter } from '@/components/layout/SiteFooter'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { PricingTable } from '@/components/marketing/PricingTable'
+import { LaunchCountdown } from '@/components/marketing/LaunchCountdown'
 
 export const metadata: Metadata = {
   title: 'Affordable OpenWA WhatsApp & AI MCP Pricing in India',
@@ -68,6 +69,9 @@ export default function PricingIndiaPage() {
             <p className="mt-4 text-base leading-relaxed text-slate-300 sm:text-lg">
               Every OpenWA plan includes 50 live messages plus 100 extra messages per month. Preview and test messages do not count.
             </p>
+            <div className="mt-6">
+              <LaunchCountdown />
+            </div>
           </div>
 
           <div className="mt-10">

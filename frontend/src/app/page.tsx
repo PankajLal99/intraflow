@@ -26,6 +26,7 @@ import {
   TestAndInboxScene,
 } from '@/components/product/HomeStorySections'
 import { PricingTable } from '@/components/marketing/PricingTable'
+import { LaunchCountdown } from '@/components/marketing/LaunchCountdown'
 import { FAQAccordion, type FAQItemData } from '@/components/marketing/FAQAccordion'
 
 const FAQ_ITEMS: FAQItemData[] = [
@@ -152,7 +153,11 @@ export default function HomePage() {
                   Pair your business WhatsApp with OpenWA, connect ChatGPT or Gemini via OAuth MCP after registration, test every Yes/No branch on sample messages, and inspect every execution trace before going live.
                 </p>
 
-                <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
+                <div className="mt-4 flex justify-center">
+                  <LaunchCountdown compact />
+                </div>
+
+                <div className="mt-5 flex flex-col items-center justify-center gap-3 sm:flex-row">
                   <Link
                     href="/signup?plan=starter"
                     className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-500 px-6 text-sm font-semibold text-zinc-950 shadow-sm transition-colors hover:bg-emerald-400 sm:w-auto"
@@ -390,6 +395,9 @@ export default function HomePage() {
               <p className="mt-3 text-base text-slate-300">
                 Free during the launch period. Test and simulator runs do not count against your monthly live message allowance.
               </p>
+              <div className="mt-5 flex justify-center">
+                <LaunchCountdown />
+              </div>
             </div>
 
             <div className="mx-auto mt-10 max-w-4xl">

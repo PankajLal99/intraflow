@@ -49,7 +49,8 @@ test('homepage hero walkthrough, branch switcher, FAQ accordion, and CTAs work',
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto(`${BASE_URL}/`)
 
-  // Hero CTAs
+  // Hero CTAs & 34-day launch countdown
+  await expect(page.getByText(/Limited-time free launch:/i)).toBeVisible()
   await expect(page.getByRole('link', { name: 'Create OpenWA workspace' })).toHaveAttribute(
     'href',
     '/signup?plan=starter'
