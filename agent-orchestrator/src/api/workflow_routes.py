@@ -183,9 +183,11 @@ async def workflow_features(current_user: Dict = Depends(get_current_user)):
 
 
 class WorkflowTestRequest(BaseModel):
-    """Sample WhatsApp message, plus an optional unsaved graph."""
+    """Sample WhatsApp message, plus an optional unsaved graph and multi-turn state."""
     message: str
     definition: Optional[Dict[str, Any]] = None
+    start_node_id: Optional[str] = None
+    session_state: Optional[Dict[str, Any]] = None
 
 
 @router.post("/test")
@@ -201,6 +203,8 @@ async def test_unsaved_workflow(
         request.message,
         request.definition,
         business=await _workspace_context(db, current_user),
+        start_node_id=request.start_node_id,
+        session_state=request.session_state,
     )
     await _remember(db, current_user, "Unsaved workflow", request.message, result)
     return result
@@ -219,6 +223,8 @@ async def run_guarded_test(
     name: str = "",
     description: str = "",
     business: Optional[Dict[str, Any]] = None,
+    start_node_id: Optional[str] = None,
+    session_state: Optional[Dict[str, Any]] = None,
 ):
     from src.agents.parent_agent import review_flow
     from src.workflow.runner import run_workflow_async
@@ -232,10 +238,19 @@ async def run_guarded_test(
             "blocked": True,
             "reason": review.reason,
             "trace": [],
+            "paused": bool(start_node_id),
+            "next_node_id": start_node_id,
+            "session_state": session_state or {},
             "parent": {"allow": False, "reason": review.reason},
         }
     try:
-        result = await run_workflow_async(definition, message.strip(), business=business or None)
+        result = await run_workflow_async(
+            definition,
+            message.strip(),
+            business=business or None,
+            start_node_id=start_node_id,
+            session_state=session_state,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
     result["blocked"] = False
@@ -506,6 +521,8 @@ async def test_workflow(
         workflow.name,
         workflow.description or "",
         business=await _workspace_context(db, current_user),
+        start_node_id=request.start_node_id,
+        session_state=request.session_state,
     )
     await _remember(db, current_user, workflow.name, request.message, result)
     try:

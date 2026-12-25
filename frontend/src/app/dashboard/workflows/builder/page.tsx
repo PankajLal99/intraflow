@@ -115,7 +115,10 @@ function WorkflowBuilderContent() {
   const [aiBusy, setAiBusy] = useState(false)
   const [testMessage, setTestMessage] = useState('Where is order ORD-1001?')
   const [testBusy, setTestBusy] = useState(false)
-  const [testResult, setTestResult] = useState<{ reply: string; blocked?: boolean; trace: { id: string; type: string; label: string; output?: string; matched?: boolean }[] } | null>(null)
+  const [testResult, setTestResult] = useState<{ reply: string; blocked?: boolean; paused?: boolean; next_node_id?: string | null; session_state?: Record<string, any> | null; trace: { id: string; type: string; label: string; output?: string; matched?: boolean }[] } | null>(null)
+  const [testNextNodeId, setTestNextNodeId] = useState<string | null>(null)
+  const [testSessionState, setTestSessionState] = useState<Record<string, any> | null>(null)
+  const [testHistory, setTestHistory] = useState<{ role: 'user' | 'bot'; text: string; blocked?: boolean }[]>([])
   const [showAiPanel, setShowAiPanel] = useState(false)
   const [showTestPanel, setShowTestPanel] = useState(false)
   const [tenantApis, setTenantApis] = useState<TenantApi[]>([])
@@ -400,10 +403,19 @@ function WorkflowBuilderContent() {
     }
   }
 
+  const resetTestChat = () => {
+    setTestNextNodeId(null)
+    setTestSessionState(null)
+    setTestHistory([])
+    setTestResult(null)
+    setNotice('')
+  }
+
   const runTest = async () => {
+    const trimmed = testMessage.trim()
+    if (trimmed.length < 2) return
     setTestBusy(true)
     setNotice('')
-    setTestResult(null)
     try {
       const token = localStorage.getItem('token')
       const headers = { Authorization: `Bearer ${token}` }
@@ -412,10 +424,25 @@ function WorkflowBuilderContent() {
         edges: visibleEdges(workflow.nodes, workflow.edges),
         variables: {},
       }
+      const payload = {
+        message: trimmed,
+        definition,
+        ...(testNextNodeId ? { start_node_id: testNextNodeId } : {}),
+        ...(testSessionState ? { session_state: testSessionState } : {}),
+      }
       const response = workflowId
-        ? await axios.post(`${API}/api/v1/workflows/${workflowId}/test`, { message: testMessage, definition }, { headers })
-        : await axios.post(`${API}/api/v1/workflows/test`, { message: testMessage, definition }, { headers })
-      setTestResult(response.data)
+        ? await axios.post(`${API}/api/v1/workflows/${workflowId}/test`, payload, { headers })
+        : await axios.post(`${API}/api/v1/workflows/test`, payload, { headers })
+      const data = response.data
+      setTestResult(data)
+      setTestNextNodeId(data?.next_node_id || null)
+      setTestSessionState(data?.session_state || null)
+      setTestHistory((prev) => [
+        ...prev,
+        { role: 'user', text: trimmed },
+        { role: 'bot', text: data?.reply || 'No reply.', blocked: Boolean(data?.blocked) },
+      ])
+      setTestMessage('')
     } catch (error: any) {
       setNotice(error?.response?.data?.detail || 'The test run failed.')
     } finally {
@@ -948,29 +975,74 @@ function WorkflowBuilderContent() {
 
       {showTestPanel && (
         <section className="mx-3 sm:mx-5 mt-3 rounded-xl border bg-white p-3 sm:p-4 shadow-sm">
-          <div className="text-sm font-semibold text-gray-900">Test this workflow</div>
-          <p className="mt-1 text-xs text-gray-600">
-            Send a sample WhatsApp message. Highlighted green nodes in the graph show the exact path executed.
-          </p>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-gray-900">Test this workflow</span>
+                {testNextNodeId && (
+                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200">
+                    Waiting for follow-up…
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-gray-600">
+                Send a sample WhatsApp message. Follow-up replies continue from where the workflow paused.
+              </p>
+            </div>
+            {(testHistory.length > 0 || testNextNodeId) && (
+              <button
+                type="button"
+                onClick={resetTestChat}
+                className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Reset chat
+              </button>
+            )}
+          </div>
+          {testHistory.length > 0 && (
+            <div className="mt-2 max-h-48 overflow-y-auto space-y-1.5 rounded-lg border border-slate-100 bg-slate-50 p-2">
+              {testHistory.map((item, idx) => (
+                <div key={idx} className={`flex ${item.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                  <p
+                    className={`max-w-[85%] rounded-lg px-2.5 py-1.5 text-xs whitespace-pre-wrap ${
+                      item.role === 'user'
+                        ? 'bg-emerald-600 text-white'
+                        : item.blocked
+                          ? 'bg-amber-50 text-amber-900 border border-amber-200'
+                          : 'bg-white text-gray-900 border border-slate-200'
+                    }`}
+                  >
+                    {item.text}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="mt-2 flex flex-col sm:flex-row gap-2">
             <textarea
               value={testMessage}
               onChange={(event) => setTestMessage(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  runTest()
+                }
+              }}
+              placeholder={testNextNodeId ? 'Type your follow-up reply…' : 'Type a sample WhatsApp message…'}
               rows={2}
               className="flex-1 rounded-lg border px-3 py-2 text-sm text-gray-900 focus:ring-2 focus:ring-blue-500"
             />
             <button
               type="button"
               onClick={runTest}
-              disabled={testBusy || workflow.nodes.length === 0}
+              disabled={testBusy || workflow.nodes.length === 0 || testMessage.trim().length < 2}
               className="inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-600 px-5 text-sm font-medium text-white hover:bg-emerald-700 disabled:bg-gray-300 shrink-0"
             >
-              {testBusy ? 'Running…' : 'Run test'}
+              {testBusy ? 'Running…' : testNextNodeId ? 'Send reply' : 'Run test'}
             </button>
           </div>
           {testResult && (
             <div className="mt-3 space-y-2">
-              <p className={`rounded-lg px-3 py-2 text-sm text-gray-900 whitespace-pre-wrap ${testResult.blocked ? 'bg-amber-50' : 'bg-green-50'}`}>{testResult.reply || 'No reply.'}</p>
               <ol className="text-xs text-gray-600 space-y-1">
                 {testResult.trace.map((step, idx) => (
                   <li key={`${step.id}-${idx}`}>

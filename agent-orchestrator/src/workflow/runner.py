@@ -1115,9 +1115,17 @@ async def run_workflow_async(
                 "output": replies[-1],
             })
 
+    updated_recent = list(state.get("recent_messages") or [])
+    if message:
+        updated_recent.append({"direction": "inbound", "content": message})
+    joined_reply = "\n".join(replies)
+    if joined_reply:
+        updated_recent.append({"direction": "outbound", "content": joined_reply})
+    updated_recent = updated_recent[-12:]
+
     return {
         "message": message,
-        "reply": "\n".join(replies),
+        "reply": joined_reply,
         "replies": replies,
         "trace": trace,
         "paused": bool(next_node_id),
@@ -1130,7 +1138,7 @@ async def run_workflow_async(
             "cart_items": cart_items,
             "last_products": last_products,
             "last_query": last_query,
-            "recent_messages": list(state.get("recent_messages") or []),
+            "recent_messages": updated_recent,
         },
     }
 
