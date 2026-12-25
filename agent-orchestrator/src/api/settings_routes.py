@@ -474,3 +474,251 @@ async def save_meta_whatsapp_token(
     status_payload["saved"] = True
     status_payload["exchanged"] = exchanged
     return status_payload
+
+
+class WebsiteConnectionRequest(BaseModel):
+    website_url: Optional[str] = None
+    username: Optional[str] = None
+    password: Optional[str] = None
+
+
+async def _login_website(website_url: str, username: str, password: str) -> str:
+    import httpx
+
+    base = website_url.strip().rstrip("/")
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            f"{base}/api/v1/auth/login/",
+            json={"username": username.strip(), "password": password},
+        )
+    if resp.status_code >= 400:
+        detail = ""
+        try:
+            body = resp.json()
+            detail = str(body.get("detail") or body.get("error") or resp.text[:200])
+        except Exception:
+            detail = resp.text[:200]
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Website login failed ({resp.status_code}): {detail}",
+        )
+    data = resp.json() if resp.content else {}
+    access = str(data.get("access") or "").strip()
+    if not access:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Website login succeeded but returned no access token.",
+        )
+    return access
+
+
+async def _inspect_website_connection(tenant: Tenant) -> dict:
+    import httpx
+
+    ctx = dict(tenant.context or {})
+    cfg = dict(ctx.get("website_connection") or {})
+    website_url = str(cfg.get("website_url") or "").strip().rstrip("/")
+    username = str(cfg.get("username") or "").strip()
+    password = str(cfg.get("password") or "")
+    last_connected_at = cfg.get("last_connected_at")
+    if not website_url or not username or not password:
+        return {
+            "configured": False,
+            "website_url": website_url,
+            "username": username,
+            "has_password": bool(password),
+            "auth_ok": False,
+            "connected": False,
+            "http_status": None,
+            "error": "Website URL, username, or password not configured.",
+            "last_connected_at": last_connected_at,
+        }
+    try:
+        access = await _login_website(website_url, username, password)
+    except HTTPException as exc:
+        return {
+            "configured": True,
+            "website_url": website_url,
+            "username": username,
+            "has_password": True,
+            "auth_ok": False,
+            "connected": False,
+            "http_status": None,
+            "error": str(exc.detail),
+            "last_connected_at": last_connected_at,
+        }
+    except Exception as exc:
+        return {
+            "configured": True,
+            "website_url": website_url,
+            "username": username,
+            "has_password": True,
+            "auth_ok": False,
+            "connected": False,
+            "http_status": None,
+            "error": f"Could not reach website: {exc}",
+            "last_connected_at": last_connected_at,
+        }
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                f"{website_url}/api/v1/waba/intraflow-connection/",
+                headers={"Authorization": f"Bearer {access}"},
+            )
+        if resp.status_code >= 400:
+            return {
+                "configured": True,
+                "website_url": website_url,
+                "username": username,
+                "has_password": True,
+                "auth_ok": True,
+                "connected": False,
+                "http_status": resp.status_code,
+                "error": resp.text[:250],
+                "last_connected_at": last_connected_at,
+            }
+        payload = resp.json() if resp.content else {}
+        return {
+            "configured": True,
+            "website_url": website_url,
+            "username": username,
+            "has_password": True,
+            "auth_ok": True,
+            "connected": bool(payload.get("connected")),
+            "http_status": payload.get("http_status"),
+            "intraflow_api_url": payload.get("intraflow_api_url"),
+            "error": payload.get("error"),
+            "last_connected_at": last_connected_at,
+        }
+    except Exception as exc:
+        return {
+            "configured": True,
+            "website_url": website_url,
+            "username": username,
+            "has_password": True,
+            "auth_ok": True,
+            "connected": False,
+            "http_status": None,
+            "error": f"Status check failed: {exc}",
+            "last_connected_at": last_connected_at,
+        }
+
+
+@router.get("/website-connection")
+async def get_website_connection_status(
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+    return await _inspect_website_connection(tenant)
+
+
+@router.post("/website-connection/connect")
+async def auto_connect_website(
+    request: WebsiteConnectionRequest,
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    import httpx
+
+    require_tenant_roles(current_user, {"admin", "owner"})
+    user = await db.get(TenantUser, UUID(current_user["user_id"]))
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if user is None or tenant is None or user.tenant_id != tenant.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+
+    ctx = dict(tenant.context or {})
+    saved_cfg = dict(ctx.get("website_connection") or {})
+    website_url = str(request.website_url or saved_cfg.get("website_url") or "").strip().rstrip("/")
+    username = str(request.username or saved_cfg.get("username") or "").strip()
+    password = request.password if (request.password is not None and request.password != "") else str(saved_cfg.get("password") or "")
+
+    if not website_url or not username or not password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Website URL, username, and password are required.",
+        )
+
+    access = await _login_website(website_url, username, password)
+    new_pat = create_access_token(
+        {
+            "user_id": str(user.id),
+            "tenant_id": str(tenant.id),
+            "email": user.email,
+            "role": "admin",
+            "scope": "tenant",
+        },
+        expires_delta=timedelta(days=365),
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                f"{website_url}/api/v1/waba/intraflow-connection/",
+                headers={"Authorization": f"Bearer {access}"},
+                json={"intraflow_pat": new_pat},
+            )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Could not reach website: {exc}",
+        )
+
+    if resp.status_code >= 400:
+        detail = ""
+        try:
+            body = resp.json()
+            detail = str(body.get("detail") or body.get("error") or resp.text[:250])
+        except Exception:
+            detail = resp.text[:250]
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Website rejected auto-connect ({resp.status_code}): {detail}",
+        )
+
+    now_iso = datetime.utcnow().isoformat() + "Z"
+    ctx["website_connection"] = {
+        "website_url": website_url,
+        "username": username,
+        "password": password,
+        "last_connected_at": now_iso,
+    }
+    tenant.context = ctx
+    flag_modified(tenant, "context")
+    await db.commit()
+    await db.refresh(tenant)
+
+    res_body = resp.json() if resp.content else {}
+    return {
+        "configured": True,
+        "website_url": website_url,
+        "username": username,
+        "has_password": True,
+        "auth_ok": True,
+        "connected": bool(res_body.get("connected", True)),
+        "http_status": res_body.get("http_status", 200),
+        "intraflow_api_url": res_body.get("intraflow_api_url"),
+        "error": res_body.get("error"),
+        "last_connected_at": now_iso,
+        "saved": True,
+    }
+
+
+@router.delete("/website-connection")
+async def disconnect_website_connection(
+    current_user: Dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    require_tenant_roles(current_user, {"admin", "owner"})
+    tenant = await db.get(Tenant, UUID(current_user["tenant_id"]))
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+    ctx = dict(tenant.context or {})
+    ctx.pop("website_connection", None)
+    tenant.context = ctx
+    flag_modified(tenant, "context")
+    await db.commit()
+    return {"configured": False, "connected": False}

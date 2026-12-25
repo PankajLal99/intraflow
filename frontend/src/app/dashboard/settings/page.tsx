@@ -115,6 +115,19 @@ interface MetaTokenStatus {
   system_users_url: string
 }
 
+interface WebsiteConnectionStatus {
+  configured: boolean
+  website_url: string
+  username: string
+  has_password: boolean
+  auth_ok: boolean
+  connected: boolean
+  http_status: number | null
+  intraflow_api_url?: string
+  error?: string | null
+  last_connected_at?: string | null
+}
+
 const BUILDER_MODEL_PRESETS = [
   { value: '', label: 'Workspace Default (.env LLM_MODEL)' },
   { value: 'openai/gpt-4.1-mini', label: 'OpenAI GPT-4.1 Mini (Fast & Smart)' },
@@ -174,6 +187,13 @@ export default function SettingsPage() {
   const [openwaNote, setOpenwaNote] = useState('')
   const [isPlatformAdminView, setIsPlatformAdminView] = useState(false)
 
+  // Connected Website (POS / ERP)
+  const [websiteStatus, setWebsiteStatus] = useState<WebsiteConnectionStatus | null>(null)
+  const [websiteUrl, setWebsiteUrl] = useState('https://mtims-api.intratechnosolutions.com')
+  const [websiteUsername, setWebsiteUsername] = useState('')
+  const [websitePassword, setWebsitePassword] = useState('')
+  const [websiteBusy, setWebsiteBusy] = useState(false)
+
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -227,6 +247,18 @@ export default function SettingsPage() {
       .catch(() => {})
   }, [headers])
 
+  const loadWebsiteStatus = useCallback(() => {
+    axios
+      .get(`${API}/api/v1/settings/website-connection`, { headers: headers() })
+      .then((res) => {
+        const s: WebsiteConnectionStatus = res.data
+        setWebsiteStatus(s)
+        if (s.website_url) setWebsiteUrl(s.website_url)
+        if (s.username) setWebsiteUsername(s.username)
+      })
+      .catch(() => {})
+  }, [headers])
+
   useEffect(() => {
     setIsPlatformAdminView(localStorage.getItem('impersonating') === '1')
     axios
@@ -237,7 +269,8 @@ export default function SettingsPage() {
     loadMetaStatus()
     loadOpenwaSessions()
     loadMfaStatus()
-  }, [headers, loadFlagged, loadMetaStatus, loadOpenwaSessions, loadMfaStatus])
+    loadWebsiteStatus()
+  }, [headers, loadFlagged, loadMetaStatus, loadOpenwaSessions, loadMfaStatus, loadWebsiteStatus])
 
   const setupMfa = async () => {
     setMfaBusy(true)
@@ -515,6 +548,46 @@ export default function SettingsPage() {
     }
   }
 
+  const checkWebsiteConnection = async () => {
+    setWebsiteBusy(true)
+    setError('')
+    try {
+      const res = await axios.get(`${API}/api/v1/settings/website-connection`, { headers: headers() })
+      setWebsiteStatus(res.data)
+      if (res.data?.website_url) setWebsiteUrl(res.data.website_url)
+      if (res.data?.username) setWebsiteUsername(res.data.username)
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not check website connection.')
+    } finally {
+      setWebsiteBusy(false)
+    }
+  }
+
+  const autoConnectWebsite = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setWebsiteBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await axios.post(
+        `${API}/api/v1/settings/website-connection/connect`,
+        {
+          website_url: websiteUrl.trim() || undefined,
+          username: websiteUsername.trim() || undefined,
+          password: websitePassword || undefined,
+        },
+        { headers: headers() },
+      )
+      setWebsiteStatus(res.data)
+      setWebsitePassword('')
+      setNotice('Website auto-connected and IntraFlow PAT refreshed!')
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Could not auto-connect website.')
+    } finally {
+      setWebsiteBusy(false)
+    }
+  }
+
   const resolveFlagged = async (conversationId: string) => {
     try {
       await axios.post(
@@ -580,6 +653,94 @@ export default function SettingsPage() {
 
       {data && (
         <>
+          {/* Connected Website (POS / ERP) */}
+          <div id="website-connection" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                  <span>Connected Website (POS / ERP)</span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      websiteStatus?.connected
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-rose-100 text-rose-800'
+                    }`}
+                  >
+                    {websiteStatus === null
+                      ? 'Checking…'
+                      : websiteStatus.connected
+                      ? 'Connected'
+                      : 'Not Connected'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Authenticate with your website username &amp; password so IntraFlow can verify status and auto-refresh its PAT without SSH.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={checkWebsiteConnection}
+                disabled={websiteBusy}
+                className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {websiteBusy ? 'Checking…' : 'Check Status'}
+              </button>
+            </div>
+
+            {websiteStatus && !websiteStatus.connected && websiteStatus.error && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {websiteStatus.error}
+              </div>
+            )}
+
+            <form onSubmit={autoConnectWebsite} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Website API URL</label>
+                <input
+                  type="url"
+                  value={websiteUrl}
+                  onChange={(e) => setWebsiteUrl(e.target.value)}
+                  placeholder="https://mtims-api.intratechnosolutions.com"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Username</label>
+                <input
+                  type="text"
+                  value={websiteUsername}
+                  onChange={(e) => setWebsiteUsername(e.target.value)}
+                  placeholder="pankajlal"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Password</label>
+                <input
+                  type="password"
+                  value={websitePassword}
+                  onChange={(e) => setWebsitePassword(e.target.value)}
+                  placeholder={websiteStatus?.has_password ? 'Saved (leave blank to keep)' : 'Enter website password'}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-xs text-slate-500">
+                  {websiteStatus?.last_connected_at
+                    ? `Last connected: ${new Date(websiteStatus.last_connected_at).toLocaleString()}`
+                    : 'Not auto-connected yet'}
+                </span>
+                <button
+                  type="submit"
+                  disabled={websiteBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {websiteBusy ? 'Connecting…' : 'Auto-Connect Website'}
+                </button>
+              </div>
+            </form>
+          </div>
+
           {/* OpenWA WhatsApp QR Pairing */}
           <div id="openwa-qr" className="rounded-2xl border border-emerald-200/80 bg-white p-5 sm:p-6 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
