@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import {
-  ArrowLeft, Bell, BellOff, Bot, CheckCheck, Download, FileText, Image as ImageIcon, MessageSquare,
+  AlertCircle, ArrowLeft, Bell, BellOff, Bot, Check, CheckCheck, Clock, Download, FileText, Image as ImageIcon, MessageSquare,
   Paperclip, Phone, Plus, RefreshCw, Search, Send, Sparkles, Tag, Workflow, X,
 } from 'lucide-react'
 
@@ -48,6 +48,8 @@ interface ChatMessage {
   has_image?: boolean
   image_bytes?: number
   buttons?: ChatButton[]
+  status?: string
+  delivery_error?: string
 }
 
 interface WaTemplateComponent {
@@ -966,12 +968,26 @@ export default function ConversationsPage() {
 
               {messages.map((message) => {
                 const outbound = message.direction === 'outbound'
+                const msgStatus = (message.status || '').toLowerCase()
+                const isFailed = msgStatus === 'failed' || msgStatus === 'skipped' || msgStatus === 'queued_intraflow' || Boolean(message.delivery_error)
+                const isQueued = !isFailed && (msgStatus === 'queued' || msgStatus === 'pending')
+                const isTest = msgStatus === 'dry_run' || msgStatus === 'test'
+                const isDeliveredOrRead = !isFailed && !isQueued && !isTest && (msgStatus === 'delivered' || msgStatus === 'read')
+                const imageStatusLabel = isFailed
+                  ? 'Image failed'
+                  : isQueued
+                    ? 'Image queued'
+                    : isTest
+                      ? 'Image (test)'
+                      : 'Image sent'
                 return (
                   <div key={message.id} className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}>
                     <div
                       className={`relative max-w-[82%] sm:max-w-[68%] rounded-lg px-3 py-2 text-[14px] leading-snug shadow-sm whitespace-pre-wrap ${
                         outbound
-                          ? 'bg-[#d9fdd3] text-[#111b21] rounded-tr-none'
+                          ? isFailed
+                            ? 'bg-rose-50 text-[#111b21] border border-rose-200 rounded-tr-none'
+                            : 'bg-[#d9fdd3] text-[#111b21] rounded-tr-none'
                           : 'bg-white text-[#111b21] rounded-tl-none'
                       }`}
                     >
@@ -982,9 +998,9 @@ export default function ConversationsPage() {
                         />
                       ) : message.has_image ? (
                         <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-black/5 border border-black/10 px-2.5 py-2 text-xs text-[#54656f]">
-                          <ImageIcon className="h-4 w-4 text-[#008069] shrink-0" />
+                          <ImageIcon className={`h-4 w-4 shrink-0 ${isFailed ? 'text-rose-600' : isQueued ? 'text-amber-600' : 'text-[#008069]'}`} />
                           <span>
-                            Image sent
+                            {imageStatusLabel}
                             {message.image_bytes ? ` (${Math.max(1, Math.round(message.image_bytes / 1024))} KB)` : ''}
                           </span>
                         </div>
@@ -1007,9 +1023,35 @@ export default function ConversationsPage() {
                           ))}
                         </div>
                       )}
+                      {outbound && isFailed && (
+                        <div className="mt-1.5 flex items-start gap-1 text-[11px] font-medium text-rose-700">
+                          <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                          <span>{message.delivery_error || 'Not delivered on WhatsApp'}</span>
+                        </div>
+                      )}
                       <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781]">
                         <span>{formatTime(message.created_at)}</span>
-                        {outbound && <CheckCheck className="h-3.5 w-3.5 text-[#53bdeb]" />}
+                        {outbound && (
+                          isFailed ? (
+                            <span title={message.delivery_error || 'Not sent on WhatsApp'} className="inline-flex items-center gap-0.5 text-rose-600 font-medium">
+                              <AlertCircle className="h-3.5 w-3.5" />
+                              Failed
+                            </span>
+                          ) : isQueued ? (
+                            <span title="Queued for WhatsApp delivery" className="inline-flex items-center gap-0.5 text-amber-700">
+                              <Clock className="h-3 w-3" />
+                              Queued
+                            </span>
+                          ) : isTest ? (
+                            <span className="text-[10px] text-slate-500">Test</span>
+                          ) : isDeliveredOrRead ? (
+                            <CheckCheck className={`h-3.5 w-3.5 ${msgStatus === 'read' ? 'text-[#53bdeb]' : 'text-[#667781]'}`} />
+                          ) : (
+                            <span title="Sent to WhatsApp">
+                              <Check className="h-3.5 w-3.5 text-[#667781]" />
+                            </span>
+                          )
+                        )}
                       </div>
                     </div>
                   </div>

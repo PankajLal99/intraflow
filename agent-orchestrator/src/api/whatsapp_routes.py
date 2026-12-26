@@ -1094,6 +1094,7 @@ async def dispatch_whatsapp_group_event(
     is_group_target = bool(raw_jid and not is_local_placeholder and (raw_jid.endswith("@g.us") or not raw_jid.isdigit()))
     delivery_status = "dry_run" if request.dry_run else "queued_intraflow"
     provider_resp: Dict[str, Any] = {}
+    msg_db_id = uuid.uuid4()
 
     async def _send_to_member_phones(phones_list: List[str]) -> Dict[str, Any]:
         sent_to: List[str] = []
@@ -1170,6 +1171,7 @@ async def dispatch_whatsapp_group_event(
                     "image_filename": request.image_filename or "invoice.png",
                     "event_type": request.event_type,
                     "bypass_rate_cap": bool(request.bypass_rate_cap),
+                    "message_db_id": str(msg_db_id),
                 })
                 if ok:
                     queued_targets.append(resolved_group_target)
@@ -1192,6 +1194,7 @@ async def dispatch_whatsapp_group_event(
                     "image_filename": request.image_filename or "invoice.png",
                     "event_type": request.event_type,
                     "bypass_rate_cap": bool(request.bypass_rate_cap),
+                    "message_db_id": str(msg_db_id),
                 })
                 if ok:
                     queued_targets.append(ph)
@@ -1336,6 +1339,7 @@ async def dispatch_whatsapp_group_event(
 
     db.add(
         Message(
+            id=msg_db_id,
             tenant_id=tenant_id,
             conversation_id=conv.id,
             message_id=f"grp-{uuid.uuid4()}",
@@ -1986,6 +1990,7 @@ async def send_openwa_direct_message(
         direction="outbound",
         content=text,
         message_type="text",
+        extra_metadata={"status": "queued"},
     )
     conv.message_count = (conv.message_count or 0) + 1
     db.add(msg)
@@ -1998,9 +2003,19 @@ async def send_openwa_direct_message(
         "to": clean_to,
         "text": text,
         "event_type": "direct_chat",
+        "message_db_id": str(msg.id),
     })
+    if not queued:
+        from sqlalchemy.orm.attributes import flag_modified
+        meta = dict(msg.extra_metadata or {})
+        meta["status"] = "failed"
+        meta["error"] = "Redis queue unavailable"
+        meta["delivery_error"] = "Redis queue unavailable"
+        msg.extra_metadata = meta
+        flag_modified(msg, "extra_metadata")
+        await db.commit()
     return {
-        "status": "queued" if queued else "saved",
+        "status": "queued" if queued else "failed",
         "conversation_id": str(conv.id),
         "message_id": str(msg.id),
         "to": clean_to,

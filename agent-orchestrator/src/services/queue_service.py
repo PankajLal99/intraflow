@@ -1091,6 +1091,46 @@ async def rephrase_openwa_text(text: str, event_type: str = "") -> str:
     return randomize_openwa_text(raw, event_type)
 
 
+async def _update_outbound_message_status(
+    message_db_id: str,
+    status: str,
+    note: str = "",
+    error: str = "",
+) -> None:
+    """Persist real OpenWA delivery outcome back to the Message row."""
+    if not message_db_id:
+        return
+    try:
+        from uuid import UUID
+        from sqlalchemy.orm.attributes import flag_modified
+        from src.database.connection import async_session_maker
+        from src.database.models import Message
+
+        msg_uuid = UUID(str(message_db_id))
+        async with async_session_maker() as db:
+            msg = await db.get(Message, msg_uuid)
+            if msg is None:
+                return
+            meta = dict(msg.extra_metadata or {})
+            meta["status"] = status
+            if status == "sent":
+                meta["sent_at"] = f"{datetime.utcnow().isoformat()}Z"
+                meta.pop("error", None)
+                meta.pop("delivery_error", None)
+                meta.pop("openwa_note", None)
+            else:
+                if error:
+                    meta["error"] = str(error)[:400]
+                    meta["delivery_error"] = str(error)[:400]
+                if note:
+                    meta["openwa_note"] = str(note)[:400]
+            msg.extra_metadata = meta
+            flag_modified(msg, "extra_metadata")
+            await db.commit()
+    except Exception as exc:
+        logger.warning("Failed to update outbound message status for %s: %s", message_db_id, exc)
+
+
 async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     """Deliver a single queued one-way OpenWA message with human-like typing, text randomizer & anti-ban guards."""
     import random
@@ -1101,12 +1141,15 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     invite_link = str(job.get("invite_link") or "").strip()
     image_base64 = str(job.get("image_base64") or "")
     image_filename = str(job.get("image_filename") or "image.png")
+    message_db_id = str(job.get("message_db_id") or "").strip()
 
     if not session_id or (not to and not invite_link):
+        await _update_outbound_message_status(message_db_id, "failed", error="Missing OpenWA session or recipient")
         return False
 
     if not bool(job.get("bypass_rate_cap")) and not await check_openwa_rate_budget(session_id):
         message_queue_counter.labels(status="openwa_outbound_rate_capped").inc()
+        await _update_outbound_message_status(message_db_id, "failed", error="OpenWA rate cap reached; message not sent")
         return False
 
     raw_text = str(job.get("text") or "").strip()
@@ -1118,9 +1161,11 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
             to = str(await openwa.join_group_by_link(session_id, invite_link)).strip()
         except Exception as exc:
             logger.warning("OpenWA group join failed for %s: %s", invite_link, exc)
+            await _update_outbound_message_status(message_db_id, "failed", error=f"Group join failed: {exc}")
             return False
         if not to:
             logger.info("OpenWA outbound skipped: group invite did not resolve to a group JID")
+            await _update_outbound_message_status(message_db_id, "failed", error="Group invite did not resolve to a group JID")
             return False
     if to.endswith("@g.us"):
         joined_groups = await openwa.get_joined_groups(session_id)
@@ -1128,10 +1173,20 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
             joined_ids = {str(g.get("id") or "").strip() for g in joined_groups if isinstance(g, dict)}
             if to not in joined_ids:
                 logger.info("OpenWA outbound skipped: session %s is not a member of group %s", session_id, to)
+                await _update_outbound_message_status(
+                    message_db_id,
+                    "failed",
+                    error="WhatsApp number is not a member of this group",
+                )
                 return False
         group_info = await openwa.get_group_info(session_id, to)
         if group_info and group_info.get("isReadOnly") is True:
             logger.warning("OpenWA outbound skipped: group %s is admin-only (isReadOnly=True) for session %s", to, session_id)
+            await _update_outbound_message_status(
+                message_db_id,
+                "failed",
+                error="Admin-only group and our WhatsApp number is not an admin",
+            )
             return False
 
     # Random human reaction/think delay before starting to type
@@ -1140,17 +1195,22 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     typing_delay = min(3.2, max(1.1, len(text) / 85.0)) + random.uniform(0.3, 1.4)
     await asyncio.sleep(typing_delay)
 
-    if image_base64:
-        await openwa.send_image_message(
-            session_id=session_id,
-            to=to,
-            image_base64=image_base64,
-            filename=image_filename,
-            caption=text,
-        )
-    else:
-        await openwa.send_text_message(session_id=session_id, to=to, text=text)
+    try:
+        if image_base64:
+            await openwa.send_image_message(
+                session_id=session_id,
+                to=to,
+                image_base64=image_base64,
+                filename=image_filename,
+                caption=text,
+            )
+        else:
+            await openwa.send_text_message(session_id=session_id, to=to, text=text)
+    except Exception as exc:
+        await _update_outbound_message_status(message_db_id, "failed", error=str(exc))
+        raise
 
+    await _update_outbound_message_status(message_db_id, "sent")
     message_queue_counter.labels(status="openwa_outbound_sent").inc()
     return True
 

@@ -192,6 +192,13 @@ async def get_conversation(
             "has_image": bool((message.extra_metadata or {}).get("has_image")),
             "image_bytes": (message.extra_metadata or {}).get("image_bytes") or 0,
             "buttons": (message.extra_metadata or {}).get("buttons") or [],
+            "status": str((message.extra_metadata or {}).get("status") or ""),
+            "delivery_error": str(
+                (message.extra_metadata or {}).get("delivery_error")
+                or (message.extra_metadata or {}).get("error")
+                or (message.extra_metadata or {}).get("openwa_note")
+                or ""
+            ),
         }
         for message in result.scalars().all()
     ]
@@ -332,6 +339,10 @@ async def send_message(
                 "size": len(payload),
             }
 
+    is_test_conv = conversation.session_id in {"workflow-test", "simulator"}
+    initial_meta = {"status": "test" if is_test_conv else "pending"}
+    if attachment:
+        initial_meta["attachment"] = attachment
     message = Message(
         tenant_id=tenant_id,
         conversation_id=conversation.id,
@@ -339,7 +350,7 @@ async def send_message(
         direction="outbound",
         content=caption or (filename and f"Sent {filename}") or "",
         message_type="image" if attachment and attachment["kind"] == "image" else "document" if attachment else "text",
-        extra_metadata={"attachment": attachment} if attachment else {},
+        extra_metadata=initial_meta,
     )
     conversation.message_count = (conversation.message_count or 0) + 1
     db.add(message)
@@ -348,10 +359,11 @@ async def send_message(
 
     delivered = False
     delivery_error = None
+    msg_status = "test" if is_test_conv else "pending"
     contact = await db.get(User, conversation.user_id)
     recipient = (contact.whatsapp_id or contact.phone_number or "").split("#")[0] if contact else ""
     text_to_send = caption or (filename and f"Sent {filename}") or ""
-    if recipient and (text_to_send or payload) and conversation.session_id not in {"workflow-test", "simulator"}:
+    if recipient and (text_to_send or payload) and not is_test_conv:
         try:
             tenant = await db.get(Tenant, tenant_id)
             from src.services.meta_whatsapp_client import MetaWhatsAppClient
@@ -382,17 +394,46 @@ async def send_message(
                         phone_number_id=conversation.session_id,
                     )
                 delivered = True
+                msg_status = "sent"
             else:
                 from src.services.openwa_client import OpenWAClient
-                await OpenWAClient().send_text_message(
-                    session_id=conversation.session_id,
-                    to=recipient,
-                    text=text_to_send,
-                )
+                if payload and attachment:
+                    import base64
+                    b64_payload = base64.b64encode(payload).decode("ascii")
+                    await OpenWAClient().send_image_message(
+                        session_id=conversation.session_id,
+                        to=recipient,
+                        image_base64=b64_payload,
+                        filename=filename,
+                        caption=caption,
+                        mimetype=attachment["content_type"],
+                    )
+                else:
+                    await OpenWAClient().send_text_message(
+                        session_id=conversation.session_id,
+                        to=recipient,
+                        text=text_to_send,
+                    )
                 delivered = True
+                msg_status = "sent"
         except Exception as exc:
             delivery_error = str(exc)
+            msg_status = "failed"
             logger.warning("Manual WhatsApp reply delivery failed: %s", exc)
+
+    if not is_test_conv:
+        from sqlalchemy.orm.attributes import flag_modified
+        meta = dict(message.extra_metadata or {})
+        meta["status"] = msg_status
+        if delivery_error:
+            meta["delivery_error"] = delivery_error[:400]
+            meta["error"] = delivery_error[:400]
+        else:
+            meta.pop("delivery_error", None)
+            meta.pop("error", None)
+        message.extra_metadata = meta
+        flag_modified(message, "extra_metadata")
+        await db.commit()
 
     return {
         "id": str(message.id),
@@ -400,6 +441,7 @@ async def send_message(
         "content": message.content,
         "created_at": f"{message.created_at.isoformat()}Z" if message.created_at else "",
         "attachment": attachment,
+        "status": msg_status,
         "delivered": delivered,
         "delivery_error": delivery_error,
         "parent": {"allow": True, "reason": review.reason},
