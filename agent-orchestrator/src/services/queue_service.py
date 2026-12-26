@@ -1101,6 +1101,7 @@ async def _update_outbound_message_status(
     if not message_db_id:
         return
     try:
+        from datetime import datetime
         from uuid import UUID
         from sqlalchemy.orm.attributes import flag_modified
         from src.database.connection import async_session_maker
