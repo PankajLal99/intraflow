@@ -18,6 +18,9 @@ interface ConversationRow {
   blocked: boolean
   tags: string[]
   preview: string
+  last_message_direction?: string
+  last_message_status?: string
+  last_message_error?: string
   whatsapp_id: string
   search_text: string
   message_count: number
@@ -27,10 +30,11 @@ interface ConversationRow {
 }
 
 interface Attachment {
-  file_id: string
+  file_id?: string
   filename: string
   content_type: string
   kind: string
+  size?: number
 }
 
 interface ChatButton {
@@ -44,6 +48,7 @@ interface ChatMessage {
   direction: string
   content: string
   created_at: string
+  sent_at?: string
   attachment?: Attachment | null
   has_image?: boolean
   image_bytes?: number
@@ -850,6 +855,11 @@ export default function ConversationsPage() {
               {visible.map((row) => {
                 const unread = getUnread(row)
                 const isSelected = selectedId === row.id
+                const lastOut = row.last_message_direction === 'outbound'
+                const lastStatus = (row.last_message_status || '').toLowerCase()
+                const lastFailed = lastOut && (lastStatus === 'failed' || lastStatus === 'skipped' || lastStatus === 'queued_intraflow' || Boolean(row.last_message_error))
+                const lastQueued = lastOut && !lastFailed && (lastStatus === 'queued' || lastStatus === 'pending')
+                const lastSent = lastOut && !lastFailed && !lastQueued && (lastStatus === 'sent' || lastStatus === 'delivered' || lastStatus === 'read')
                 return (
                   <button
                     key={row.id}
@@ -869,8 +879,29 @@ export default function ConversationsPage() {
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-0.5">
-                        <p className={`text-xs truncate ${unread > 0 ? 'text-[#111b21] font-semibold' : 'text-[#667781]'}`}>
-                          {row.preview || 'No messages'}
+                        <p className={`text-xs truncate flex items-center gap-1 min-w-0 ${unread > 0 ? 'text-[#111b21] font-semibold' : 'text-[#667781]'}`}>
+                          {lastFailed && (
+                            <span className="inline-flex items-center gap-0.5 text-rose-600 font-medium shrink-0" title={row.last_message_error || 'Not delivered on WhatsApp'}>
+                              <AlertCircle className="h-3 w-3" />
+                              Failed
+                            </span>
+                          )}
+                          {lastQueued && (
+                            <span className="inline-flex items-center gap-0.5 text-amber-700 font-medium shrink-0" title="Queued for WhatsApp delivery">
+                              <Clock className="h-3 w-3" />
+                              Queued
+                            </span>
+                          )}
+                          {lastSent && (
+                            lastStatus === 'read' ? (
+                              <CheckCheck className="h-3.5 w-3.5 text-[#53bdeb] shrink-0" />
+                            ) : lastStatus === 'delivered' ? (
+                              <CheckCheck className="h-3.5 w-3.5 text-[#667781] shrink-0" />
+                            ) : (
+                              <Check className="h-3.5 w-3.5 text-[#667781] shrink-0" />
+                            )
+                          )}
+                          <span className="truncate">{row.preview || 'No messages'}</span>
                         </p>
                         {unread > 0 && (
                           <span className="h-5 min-w-5 px-1.5 rounded-full bg-[#25d366] text-white text-[11px] font-bold flex items-center justify-center shrink-0">
@@ -991,18 +1022,26 @@ export default function ConversationsPage() {
                           : 'bg-white text-[#111b21] rounded-tl-none'
                       }`}
                     >
-                      {message.attachment ? (
+                      {message.attachment && message.attachment.file_id ? (
                         <AuthAttachmentPreview
                           attachment={message.attachment}
                           onOpen={(att) => openAttachment(att)}
                         />
-                      ) : message.has_image ? (
+                      ) : (message.has_image || message.attachment) ? (
                         <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-black/5 border border-black/10 px-2.5 py-2 text-xs text-[#54656f]">
                           <ImageIcon className={`h-4 w-4 shrink-0 ${isFailed ? 'text-rose-600' : isQueued ? 'text-amber-600' : 'text-[#008069]'}`} />
-                          <span>
-                            {imageStatusLabel}
-                            {message.image_bytes ? ` (${Math.max(1, Math.round(message.image_bytes / 1024))} KB)` : ''}
-                          </span>
+                          <div className="min-w-0">
+                            <p className="font-medium text-[#111b21] truncate">
+                              {imageStatusLabel}
+                              {message.attachment?.filename ? ` · ${message.attachment.filename}` : ''}
+                            </p>
+                            {(message.image_bytes || message.attachment?.size) ? (
+                              <p className="text-[10px] text-[#667781]">
+                                {Math.max(1, Math.round((message.image_bytes || message.attachment?.size || 0) / 1024))} KB
+                                {!message.attachment?.file_id ? ' · preview not stored on server' : ''}
+                              </p>
+                            ) : null}
+                          </div>
                         </div>
                       ) : null}
                       {message.content && !(message.attachment && message.content === `Sent ${message.attachment.filename}`) ? (
@@ -1030,7 +1069,7 @@ export default function ConversationsPage() {
                         </div>
                       )}
                       <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781]">
-                        <span>{formatTime(message.created_at)}</span>
+                        <span>{formatTime(message.sent_at || message.created_at)}</span>
                         {outbound && (
                           isFailed ? (
                             <span title={message.delivery_error || 'Not sent on WhatsApp'} className="inline-flex items-center gap-0.5 text-rose-600 font-medium">

@@ -158,6 +158,14 @@ async def list_conversations(
             "blocked": bool(meta.get("blocked")),
             "tags": meta.get("tags") or [],
             "preview": last[:140],
+            "last_message_direction": last_msg.direction if last_msg else "",
+            "last_message_status": str(last_meta.get("status") or ""),
+            "last_message_error": str(
+                last_meta.get("delivery_error")
+                or last_meta.get("error")
+                or last_meta.get("openwa_note")
+                or ""
+            ),
             "message_count": conversation.message_count or len(messages),
             "unread_count": unread_count,
             "last_message_at": f"{last_dt.isoformat()}Z" if last_dt else "",
@@ -206,6 +214,7 @@ async def get_conversation(
             "direction": message.direction,
             "content": message.content,
             "created_at": f"{message.created_at.isoformat()}Z" if message.created_at else "",
+            "sent_at": str((message.extra_metadata or {}).get("sent_at") or ""),
             "attachment": (message.extra_metadata or {}).get("attachment"),
             "has_image": bool((message.extra_metadata or {}).get("has_image")),
             "image_bytes": (message.extra_metadata or {}).get("image_bytes") or 0,
