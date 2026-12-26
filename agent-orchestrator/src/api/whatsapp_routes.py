@@ -1131,6 +1131,28 @@ async def dispatch_whatsapp_group_event(
     openwa_session_id = str(t_ctx.get("openwa_session_id") or "").strip()
     prefer_openwa = str(t_ctx.get("whatsapp_provider") or "").lower() == "openwa" or bool(openwa_session_id)
 
+    # Server-side duplicate guard: prevent multiple rapid retries from sending the same bill/message twice.
+    if not request.dry_run:
+        import hashlib
+        from src.services.queue_service import get_redis
+
+        dedupe_subject = (request.image_filename or "").strip() or hashlib.md5((request.message or "").encode("utf-8")).hexdigest()[:16]
+        dedupe_target = (target or request.group_name or request.group_link or "group").strip().lower()
+        dedupe_key = f"openwa:dispatch_dedupe:{tenant_id}:{dedupe_target}:{dedupe_subject}"
+        try:
+            redis_client = await get_redis()
+            if not await redis_client.set(dedupe_key, "1", ex=180, nx=True):
+                logger.info("Duplicate dispatch blocked for %s (%s)", dedupe_target, dedupe_subject)
+                return {
+                    "status": "duplicate_blocked",
+                    "event_type": request.event_type,
+                    "target": target or request.group_link or request.group_name,
+                    "has_image": bool(image_bytes),
+                    "provider_response": {"skipped": True, "reason": "duplicate_blocked_within_180s"},
+                }
+        except Exception as dedupe_exc:
+            logger.warning("Dispatch dedupe Redis check failed (continuing): %s", dedupe_exc)
+
     if not request.dry_run and prefer_openwa and openwa_session_id:
         import re as _re
         from src.services.openwa_client import OpenWAClient

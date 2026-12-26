@@ -100,8 +100,26 @@ async def list_conversations(
         messages = list(preview.scalars().all())
         contact = await db.get(User, conversation.user_id)
         last_msg = messages[-1] if messages else None
-        last = last_msg.content if last_msg else ""
-        last_dt = (last_msg.created_at if last_msg and last_msg.created_at else conversation.started_at)
+        last_meta = (last_msg.extra_metadata or {}) if last_msg else {}
+        if last_msg:
+            if last_msg.content:
+                last = last_msg.content
+            elif isinstance(last_meta.get("attachment"), dict) and last_meta["attachment"].get("filename"):
+                last = f"Attachment: {last_meta['attachment']['filename']}"
+            elif last_meta.get("has_image"):
+                last = "Invoice / image"
+            else:
+                last = ""
+        else:
+            last = ""
+        last_sent_at_raw = last_meta.get("sent_at")
+        last_sent_dt = None
+        if isinstance(last_sent_at_raw, str) and last_sent_at_raw:
+            try:
+                last_sent_dt = datetime.fromisoformat(last_sent_at_raw.replace("Z", ""))
+            except ValueError:
+                last_sent_dt = None
+        last_dt = last_sent_dt or (last_msg.created_at if last_msg and last_msg.created_at else conversation.started_at)
         search_text = " ".join(message.content for message in messages if message.content)[:4000]
 
         meta = conversation.extra_metadata or {}
