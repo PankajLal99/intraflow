@@ -948,6 +948,7 @@ class GroupDispatchRequest(BaseModel):
     image_base64: Optional[str] = None
     image_filename: str = "credit-invoice.png"
     dry_run: bool = False
+    bypass_rate_cap: bool = False
 
 
 class GroupInviteCheckRequest(BaseModel):
@@ -1168,6 +1169,7 @@ async def dispatch_whatsapp_group_event(
                     "image_base64": request.image_base64 or "",
                     "image_filename": request.image_filename or "invoice.png",
                     "event_type": request.event_type,
+                    "bypass_rate_cap": bool(request.bypass_rate_cap),
                 })
                 if ok:
                     queued_targets.append(resolved_group_target)
@@ -1189,6 +1191,7 @@ async def dispatch_whatsapp_group_event(
                     "image_base64": request.image_base64 or "",
                     "image_filename": request.image_filename or "invoice.png",
                     "event_type": request.event_type,
+                    "bypass_rate_cap": bool(request.bypass_rate_cap),
                 })
                 if ok:
                     queued_targets.append(ph)

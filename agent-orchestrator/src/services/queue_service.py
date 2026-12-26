@@ -1105,7 +1105,7 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     if not session_id or (not to and not invite_link):
         return False
 
-    if not await check_openwa_rate_budget(session_id):
+    if not bool(job.get("bypass_rate_cap")) and not await check_openwa_rate_budget(session_id):
         message_queue_counter.labels(status="openwa_outbound_rate_capped").inc()
         return False
 
