@@ -280,6 +280,35 @@ class OpenWAClient:
             response.raise_for_status()
             return response.json()
 
+    async def send_document_message(
+        self,
+        session_id: str,
+        to: str,
+        document_base64: str,
+        filename: str = "document.pdf",
+        caption: str = "",
+        mimetype: str = "application/pdf",
+    ) -> Dict[str, Any]:
+        """Send a base64 PDF or generic file via OpenWA send-document."""
+        raw_b64 = document_base64.split(",", 1)[1] if document_base64.startswith("data:") and "," in document_base64 else document_base64
+        payload: Dict[str, Any] = {
+            "chatId": format_openwa_chat_id(to),
+            "base64": raw_b64,
+            "mimetype": mimetype or "application/pdf",
+            "filename": filename or "document.pdf",
+        }
+        if caption:
+            payload["caption"] = caption
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            ref = await self._resolve_session_ref(client, session_id)
+            response = await client.post(
+                f"{self.base_url}/sessions/{ref}/messages/send-document",
+                json=payload,
+                headers=self.headers,
+            )
+            response.raise_for_status()
+            return response.json()
+
     async def get_joined_groups(self, session_id: str) -> Optional[List[Dict[str, Any]]]:
         """Return list of WhatsApp groups the session is already a member of, or None on error."""
         async with httpx.AsyncClient(timeout=15.0) as client:

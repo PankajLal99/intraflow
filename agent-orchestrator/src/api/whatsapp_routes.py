@@ -1933,8 +1933,15 @@ async def delete_workspace_whatsapp_group(
 
 class OpenWASendRequest(BaseModel):
     to: str
-    message: str
+    message: str = ""
+    text: str = ""
     contact_name: str = ""
+    file_base64: Optional[str] = None
+    image_base64: Optional[str] = None
+    filename: str = ""
+    image_filename: str = ""
+    mimetype: str = ""
+    bypass_rate_cap: bool = True
 
 
 async def _resolve_tenant_openwa_session(tenant: Tenant, db: AsyncSession) -> str:
@@ -1973,10 +1980,16 @@ async def send_openwa_direct_message(
     if not session_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No OpenWA session found. Link WhatsApp QR in Settings first.")
 
-    text = (request.message or "").strip()
+    text = (request.message or request.text or "").strip()
+    media_b64 = (request.file_base64 or request.image_base64 or "").strip()
+    media_filename = (request.filename or request.image_filename or "").strip()
+    media_mime = (request.mimetype or "").strip()
     raw_to = (request.to or "").strip()
-    if not raw_to or not text:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Recipient and message are required.")
+    if not raw_to or (not text and not media_b64):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Recipient and message or file are required.")
+
+    if media_b64 and not media_filename:
+        media_filename = "document.pdf" if "pdf" in media_mime.lower() else "attachment.png"
 
     if raw_to.endswith("@g.us") or raw_to.endswith("@c.us"):
         clean_to = raw_to
@@ -1996,11 +2009,17 @@ async def send_openwa_direct_message(
             "session_id": session_id,
             "to": clean_to,
             "text": text,
+            "image_base64": media_b64,
+            "image_filename": media_filename,
+            "mimetype": media_mime,
+            "bypass_rate_cap": bool(request.bypass_rate_cap),
             "event_type": "direct_chat",
         })
         return {
             "status": "queued" if queued else "failed",
             "to": clean_to,
+            "has_file": bool(media_b64),
+            "filename": media_filename if media_b64 else "",
         }
 
     scoped_wa = f"{clean_to}#{str(tenant_id)[:8]}"
@@ -2044,14 +2063,22 @@ async def send_openwa_direct_message(
         db.add(conv)
         await db.flush()
 
+    msg_type = "text"
+    msg_meta: Dict[str, Any] = {"status": "queued"}
+    if media_b64:
+        import mimetypes
+        resolved_mime = media_mime or mimetypes.guess_type(media_filename)[0] or "application/octet-stream"
+        msg_type = "image" if resolved_mime.startswith("image/") else "document"
+        msg_meta["attachment"] = {"filename": media_filename, "content_type": resolved_mime}
+
     msg = Message(
         tenant_id=tenant_id,
         conversation_id=conv.id,
         message_id=f"ow-{uuid.uuid4()}",
         direction="outbound",
-        content=text,
-        message_type="text",
-        extra_metadata={"status": "queued"},
+        content=text or f"Sent {media_filename}",
+        message_type=msg_type,
+        extra_metadata=msg_meta,
     )
     conv.message_count = (conv.message_count or 0) + 1
     db.add(msg)
@@ -2063,6 +2090,10 @@ async def send_openwa_direct_message(
         "session_id": session_id,
         "to": clean_to,
         "text": text,
+        "image_base64": media_b64,
+        "image_filename": media_filename,
+        "mimetype": media_mime,
+        "bypass_rate_cap": bool(request.bypass_rate_cap),
         "event_type": "direct_chat",
         "message_db_id": str(msg.id),
     })

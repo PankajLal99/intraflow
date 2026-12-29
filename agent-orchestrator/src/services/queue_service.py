@@ -1140,8 +1140,9 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
     session_id = str(job.get("session_id") or "").strip()
     to = str(job.get("to") or "").strip()
     invite_link = str(job.get("invite_link") or "").strip()
-    image_base64 = str(job.get("image_base64") or "")
-    image_filename = str(job.get("image_filename") or "image.png")
+    image_base64 = str(job.get("image_base64") or job.get("file_base64") or "")
+    image_filename = str(job.get("image_filename") or job.get("filename") or "image.png")
+    mimetype = str(job.get("mimetype") or "").strip()
     message_db_id = str(job.get("message_db_id") or "").strip()
 
     if not session_id or (not to and not invite_link):
@@ -1198,13 +1199,29 @@ async def process_openwa_outbound_job(job: Dict[str, Any]) -> bool:
 
     try:
         if image_base64:
-            await openwa.send_image_message(
-                session_id=session_id,
-                to=to,
-                image_base64=image_base64,
-                filename=image_filename,
-                caption=text,
+            import mimetypes
+
+            resolved_mime = mimetype or mimetypes.guess_type(image_filename)[0] or (
+                "application/pdf" if image_filename.lower().endswith(".pdf") else "image/png"
             )
+            if resolved_mime.startswith("image/"):
+                await openwa.send_image_message(
+                    session_id=session_id,
+                    to=to,
+                    image_base64=image_base64,
+                    filename=image_filename,
+                    caption=text,
+                    mimetype=resolved_mime,
+                )
+            else:
+                await openwa.send_document_message(
+                    session_id=session_id,
+                    to=to,
+                    document_base64=image_base64,
+                    filename=image_filename,
+                    caption=text,
+                    mimetype=resolved_mime,
+                )
         else:
             await openwa.send_text_message(session_id=session_id, to=to, text=text)
     except Exception as exc:
