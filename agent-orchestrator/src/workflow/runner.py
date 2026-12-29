@@ -784,6 +784,8 @@ async def run_workflow_async(
                         "send_credit_invoice_image_to_group",
                         "list_categories_and_brands",
                         "search_customers",
+                        "list_out_of_stock_products",
+                        "list_low_stock_products",
                     } and "admin_waba" not in base_perms:
                         base_perms.append("admin_waba")
                     jwt_tok = mint_client_mcp_jwt(
