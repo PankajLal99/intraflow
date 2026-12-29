@@ -1936,6 +1936,7 @@ class OpenWASendRequest(BaseModel):
     message: str = ""
     text: str = ""
     contact_name: str = ""
+    file_url: Optional[str] = None
     file_base64: Optional[str] = None
     image_base64: Optional[str] = None
     filename: str = ""
@@ -1984,6 +1985,39 @@ async def send_openwa_direct_message(
     media_b64 = (request.file_base64 or request.image_base64 or "").strip()
     media_filename = (request.filename or request.image_filename or "").strip()
     media_mime = (request.mimetype or "").strip()
+    file_url = (request.file_url or "").strip()
+    if not media_b64 and file_url:
+        import base64
+        from urllib.parse import urlparse
+        import httpx
+
+        if not (file_url.startswith("http://") or file_url.startswith("https://")):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="file_url must be an http or https URL.")
+        try:
+            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as http_client:
+                resp = await http_client.get(file_url)
+                resp.raise_for_status()
+                raw_bytes = resp.content
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to download file_url: {exc}")
+        if len(raw_bytes) > 16 * 1024 * 1024:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="file_url exceeds 16 MB limit.")
+        if not raw_bytes:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Downloaded file_url is empty.")
+        media_b64 = base64.b64encode(raw_bytes).decode("ascii")
+        if not media_mime:
+            ct = str(resp.headers.get("content-type") or "").split(";", 1)[0].strip()
+            if ct and ct != "application/octet-stream":
+                media_mime = ct
+        if not media_filename:
+            cd = str(resp.headers.get("content-disposition") or "")
+            m_fn = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', cd, flags=re.I)
+            if m_fn:
+                media_filename = m_fn.group(1).strip()
+            else:
+                url_path = urlparse(file_url).path.rstrip("/")
+                if "/" in url_path:
+                    media_filename = url_path.rsplit("/", 1)[-1]
     raw_to = (request.to or "").strip()
     if not raw_to or (not text and not media_b64):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Recipient and message or file are required.")
