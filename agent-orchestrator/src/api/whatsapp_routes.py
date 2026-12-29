@@ -1939,6 +1939,7 @@ class OpenWASendRequest(BaseModel):
     file_url: Optional[str] = None
     file_base64: Optional[str] = None
     image_base64: Optional[str] = None
+    html_content: Optional[str] = None
     filename: str = ""
     image_filename: str = ""
     mimetype: str = ""
@@ -1986,6 +1987,26 @@ async def send_openwa_direct_message(
     media_filename = (request.filename or request.image_filename or "").strip()
     media_mime = (request.mimetype or "").strip()
     file_url = (request.file_url or "").strip()
+    html_content = (request.html_content or "").strip()
+    if not media_b64 and not file_url and html_content:
+        import base64 as _base64
+        import io as _io
+        try:
+            from xhtml2pdf import pisa
+        except ImportError:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="PDF renderer (xhtml2pdf) is not installed.")
+        pdf_buf = _io.BytesIO()
+        pisa_status = pisa.CreatePDF(html_content, dest=pdf_buf, encoding="utf-8")
+        pdf_bytes = pdf_buf.getvalue()
+        if pisa_status.err or not pdf_bytes:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to render html_content to PDF.")
+        media_b64 = _base64.b64encode(pdf_bytes).decode("ascii")
+        if not media_filename:
+            media_filename = "document.pdf"
+        elif not media_filename.lower().endswith(".pdf"):
+            media_filename = f"{media_filename}.pdf"
+        if not media_mime:
+            media_mime = "application/pdf"
     if not media_b64 and file_url:
         import base64
         from urllib.parse import urlparse
