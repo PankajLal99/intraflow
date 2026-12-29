@@ -918,6 +918,31 @@ async def run_workflow_async(
                 text = f"Cart finalized! Master alert queued for {master}."
                 step["thought"] = f"Prepared master WhatsApp alert for {master}."
                 kind = "notify_master"
+            elif act_name in {"openwa_send", "send_openwa_message", "send_file"}:
+                session_id = str((business or {}).get("openwa_session_id") or "").strip()
+                to_num = str(data.get("to") or (business or {}).get("master_whatsapp_number") or "").strip()
+                msg_text = str(data.get("message") or data.get("text") or message or "").strip()
+                media_b64 = str(data.get("file_base64") or data.get("image_base64") or "").strip()
+                media_name = str(data.get("filename") or data.get("image_filename") or "").strip()
+                media_mime = str(data.get("mimetype") or "").strip()
+                if session_id and to_num and (msg_text or media_b64):
+                    from src.services.queue_service import queue_openwa_outbound
+                    ok = await queue_openwa_outbound({
+                        "session_id": session_id,
+                        "to": to_num,
+                        "text": msg_text,
+                        "image_base64": media_b64,
+                        "image_filename": media_name,
+                        "mimetype": media_mime,
+                        "bypass_rate_cap": True,
+                        "event_type": "direct_chat",
+                    })
+                    text = f"Queued OpenWA {'file ' + media_name if media_b64 else 'message'} to {to_num}." if ok else f"Failed to queue OpenWA message to {to_num}."
+                    step["thought"] = text
+                else:
+                    text = "Skipped openwa_send: missing openwa_session_id, recipient, or content."
+                    step["thought"] = text
+                kind = "openwa_send"
             elif act_name == "cart_add":
                 qty_m = re.search(r"\b(\d{1,3})\s*(?:pcs?|pieces?|qty|units?|nos?|x)\b|^\s*(\d{1,3})\s*$", message or "", flags=re.I)
                 qty = int(qty_m.group(1) or qty_m.group(2)) if qty_m else 1
