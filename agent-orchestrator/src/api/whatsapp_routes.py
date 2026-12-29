@@ -1991,7 +1991,18 @@ async def send_openwa_direct_message(
     if media_b64 and not media_filename:
         media_filename = "document.pdf" if "pdf" in media_mime.lower() else "attachment.png"
 
-    if raw_to.endswith("@g.us") or raw_to.endswith("@c.us"):
+    invite_link_val = ""
+    if "chat.whatsapp.com/" in raw_to.lower():
+        from src.services.openwa_client import OpenWAClient
+        matched = await OpenWAClient().resolve_joined_group_by_invite(session_id, invite_link=raw_to)
+        if matched and matched.get("id"):
+            clean_to = str(matched["id"])
+            phone_display = str(matched.get("subject") or clean_to.split("@")[0])
+        else:
+            clean_to = ""
+            invite_link_val = raw_to
+            phone_display = raw_to.rstrip("/").split("/")[-1][:20]
+    elif raw_to.endswith("@g.us") or raw_to.endswith("@c.us"):
         clean_to = raw_to
         phone_display = raw_to.split("@")[0]
     else:
@@ -1999,15 +2010,17 @@ async def send_openwa_direct_message(
         if len(digits) == 10 and digits[0] in "6789":
             digits = f"91{digits}"
         if len(digits) < 8:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Enter a valid phone number.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Enter a valid phone number or WhatsApp group link.")
         clean_to = digits
         phone_display = digits
 
+    target_ref = clean_to or invite_link_val
     from src.config.settings import settings as app_settings
     if not app_settings.STORE_WHATSAPP_CHATS:
         queued = await queue_openwa_outbound({
             "session_id": session_id,
             "to": clean_to,
+            "invite_link": invite_link_val,
             "text": text,
             "image_base64": media_b64,
             "image_filename": media_filename,
@@ -2017,18 +2030,18 @@ async def send_openwa_direct_message(
         })
         return {
             "status": "queued" if queued else "failed",
-            "to": clean_to,
+            "to": target_ref,
             "has_file": bool(media_b64),
             "filename": media_filename if media_b64 else "",
         }
 
-    scoped_wa = f"{clean_to}#{str(tenant_id)[:8]}"
+    scoped_wa = f"{target_ref}#{str(tenant_id)[:8]}"
     contact = (
         await db.execute(select(User).where(User.tenant_id == tenant_id, User.whatsapp_id == scoped_wa))
     ).scalar_one_or_none()
     if contact is None:
         contact = (
-            await db.execute(select(User).where(User.tenant_id == tenant_id, User.whatsapp_id == clean_to))
+            await db.execute(select(User).where(User.tenant_id == tenant_id, User.whatsapp_id == target_ref))
         ).scalar_one_or_none()
     if contact is None:
         contact = User(
@@ -2089,6 +2102,7 @@ async def send_openwa_direct_message(
     queued = await queue_openwa_outbound({
         "session_id": session_id,
         "to": clean_to,
+        "invite_link": invite_link_val,
         "text": text,
         "image_base64": media_b64,
         "image_filename": media_filename,
@@ -2110,7 +2124,7 @@ async def send_openwa_direct_message(
         "status": "queued" if queued else "failed",
         "conversation_id": str(conv.id),
         "message_id": str(msg.id),
-        "to": clean_to,
+        "to": target_ref,
     }
 
 

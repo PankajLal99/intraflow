@@ -927,9 +927,11 @@ async def run_workflow_async(
                 media_mime = str(data.get("mimetype") or "").strip()
                 if session_id and to_num and (msg_text or media_b64):
                     from src.services.queue_service import queue_openwa_outbound
+                    is_group_link = "chat.whatsapp.com/" in to_num.lower()
                     ok = await queue_openwa_outbound({
                         "session_id": session_id,
-                        "to": to_num,
+                        "to": "" if is_group_link else to_num,
+                        "invite_link": to_num if is_group_link else "",
                         "text": msg_text,
                         "image_base64": media_b64,
                         "image_filename": media_name,
