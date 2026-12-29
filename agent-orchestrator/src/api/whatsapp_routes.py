@@ -937,16 +937,40 @@ async def send_wa_flow(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
+def _resolve_dispatch_image_filename(
+    raw_filename: str,
+    customer_id: str = "",
+    fallback_phone: str = "",
+    target: str = "",
+) -> str:
+    """Build an image filename that includes the customer/target ID when not already present."""
+    import re
+    from pathlib import Path
+
+    base_name = Path((raw_filename or "").strip() or "credit-invoice.png").name or "credit-invoice.png"
+    raw_cid = (customer_id or "").strip() or (fallback_phone or "").strip()
+    if not raw_cid and target:
+        raw_cid = re.sub(r"@.*$", "", target.strip())
+    safe_cid = re.sub(r"[^a-zA-Z0-9_-]", "", raw_cid)[:32]
+    if safe_cid and safe_cid.lower() not in base_name.lower():
+        stem, dot, ext = base_name.rpartition(".")
+        if dot and stem:
+            return f"{stem}-{safe_cid}.{ext}"
+        return f"{base_name}-{safe_cid}.png"
+    return base_name
+
+
 class GroupDispatchRequest(BaseModel):
     event_type: str = "group_broadcast"
     group_name: str = ""
     group_jid: str = ""
     group_link: str = ""
     tag: str = "general"
+    customer_id: str = ""
     fallback_phone: str = ""
     message: str
     image_base64: Optional[str] = None
-    image_filename: str = "credit-invoice.png"
+    image_filename: str = ""
     dry_run: bool = False
     bypass_rate_cap: bool = False
 
@@ -1092,6 +1116,16 @@ async def dispatch_whatsapp_group_event(
     is_local_placeholder = raw_jid.startswith("local-group-")
     target = ("" if is_local_placeholder else raw_jid) or (member_phones[0] if member_phones else "")
     is_group_target = bool(raw_jid and not is_local_placeholder and (raw_jid.endswith("@g.us") or not raw_jid.isdigit()))
+    resolved_image_filename = (
+        _resolve_dispatch_image_filename(
+            request.image_filename,
+            customer_id=request.customer_id or str((matched_saved or {}).get("customer_id") or ""),
+            fallback_phone=member_phones[0] if member_phones else raw_phone,
+            target=target,
+        )
+        if image_bytes
+        else ""
+    )
     delivery_status = "dry_run" if request.dry_run else "queued_intraflow"
     provider_resp: Dict[str, Any] = {}
     msg_db_id = uuid.uuid4()
@@ -1103,7 +1137,7 @@ async def dispatch_whatsapp_group_event(
         if image_bytes:
             uploaded_media_id = await meta_client.upload_media(
                 payload=image_bytes,
-                filename=request.image_filename or "invoice.png",
+                filename=resolved_image_filename,
                 content_type="image/png",
             )
         for ph in phones_list:
@@ -1113,7 +1147,7 @@ async def dispatch_whatsapp_group_event(
                         to=ph,
                         media_id=uploaded_media_id,
                         media_type="image",
-                        filename=request.image_filename or "invoice.png",
+                        filename=resolved_image_filename,
                         caption=request.message,
                         recipient_type="individual",
                     )
@@ -1136,7 +1170,12 @@ async def dispatch_whatsapp_group_event(
         import hashlib
         from src.services.queue_service import get_redis
 
-        dedupe_subject = (request.image_filename or "").strip() or hashlib.md5((request.message or "").encode("utf-8")).hexdigest()[:16]
+        msg_hash = hashlib.md5((request.message or "").encode("utf-8")).hexdigest()[:16]
+        if image_bytes:
+            img_hash = hashlib.md5(image_bytes).hexdigest()[:16]
+            dedupe_subject = f"{resolved_image_filename}:{img_hash}:{msg_hash}"
+        else:
+            dedupe_subject = f"text:{msg_hash}"
         dedupe_target = (target or request.group_name or request.group_link or "group").strip().lower()
         dedupe_key = f"openwa:dispatch_dedupe:{tenant_id}:{dedupe_target}:{dedupe_subject}"
         try:
@@ -1190,7 +1229,7 @@ async def dispatch_whatsapp_group_event(
                     "invite_link": "",
                     "text": request.message,
                     "image_base64": request.image_base64 or "",
-                    "image_filename": request.image_filename or "invoice.png",
+                    "image_filename": resolved_image_filename,
                     "event_type": request.event_type,
                     "bypass_rate_cap": bool(request.bypass_rate_cap),
                     "message_db_id": str(msg_db_id),
@@ -1213,7 +1252,7 @@ async def dispatch_whatsapp_group_event(
                     "to": ph,
                     "text": request.message,
                     "image_base64": request.image_base64 or "",
-                    "image_filename": request.image_filename or "invoice.png",
+                    "image_filename": resolved_image_filename,
                     "event_type": request.event_type,
                     "bypass_rate_cap": bool(request.bypass_rate_cap),
                     "message_db_id": str(msg_db_id),
@@ -1235,14 +1274,14 @@ async def dispatch_whatsapp_group_event(
                 if image_bytes:
                     media_id = await meta_client.upload_media(
                         payload=image_bytes,
-                        filename=request.image_filename or "invoice.png",
+                        filename=resolved_image_filename,
                         content_type="image/png",
                     )
                     provider_resp = await meta_client.send_media_message(
                         to=target,
                         media_id=media_id,
                         media_type="image",
-                        filename=request.image_filename or "invoice.png",
+                        filename=resolved_image_filename,
                         caption=request.message,
                         recipient_type="group",
                     )
@@ -1324,7 +1363,7 @@ async def dispatch_whatsapp_group_event(
         from src.agents.parent_agent import _image_kind
         from src.api.conversation_routes import UPLOADS
 
-        fname = (request.image_filename or "invoice.png").strip() or "invoice.png"
+        fname = resolved_image_filename or "credit-invoice.png"
         detected = _image_kind(image_bytes)
         if detected:
             kind = "image"
