@@ -299,7 +299,7 @@ class OpenWAClient:
         }
         if caption:
             payload["caption"] = caption
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             ref = await self._resolve_session_ref(client, session_id)
             response = await client.post(
                 f"{self.base_url}/sessions/{ref}/messages/send-document",

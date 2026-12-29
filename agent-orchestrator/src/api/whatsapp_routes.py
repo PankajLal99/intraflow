@@ -1994,14 +1994,14 @@ async def send_openwa_direct_message(
         if not (file_url.startswith("http://") or file_url.startswith("https://")):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="file_url must be an http or https URL.")
         try:
-            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as http_client:
+            async with httpx.AsyncClient(timeout=45.0, follow_redirects=True) as http_client:
                 resp = await http_client.get(file_url)
                 resp.raise_for_status()
                 raw_bytes = resp.content
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to download file_url: {exc}")
-        if len(raw_bytes) > 16 * 1024 * 1024:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="file_url exceeds 16 MB limit.")
+        if len(raw_bytes) > 32 * 1024 * 1024:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="file_url exceeds 32 MB limit.")
         if not raw_bytes:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Downloaded file_url is empty.")
         media_b64 = base64.b64encode(raw_bytes).decode("ascii")
