@@ -1173,7 +1173,7 @@ async def dispatch_whatsapp_group_event(
         msg_hash = hashlib.md5((request.message or "").encode("utf-8")).hexdigest()[:16]
         if image_bytes:
             img_hash = hashlib.md5(image_bytes).hexdigest()[:16]
-            dedupe_subject = f"{resolved_image_filename}:{img_hash}:{msg_hash}"
+            dedupe_subject = f"img:{img_hash}:{msg_hash}"
         else:
             dedupe_subject = f"text:{msg_hash}"
         dedupe_target = (target or request.group_name or request.group_link or "group").strip().lower()

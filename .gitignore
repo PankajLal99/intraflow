@@ -83,3 +83,6 @@ agent-orchestrator/htmlcov/
 
 # Production runbook (explicitly tracked)
 !prod-readme.md
+
+# Runtime media uploaded by the orchestrator
+agent-orchestrator/src/uploads/
